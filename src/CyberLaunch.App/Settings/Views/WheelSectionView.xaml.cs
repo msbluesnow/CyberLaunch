@@ -25,6 +25,32 @@ public partial class WheelSectionView : UserControl
     private void OnBrowseIconClick(object sender, RoutedEventArgs e) => Vm?.BrowseIconFile();
     private void OnClearIconClick(object sender, RoutedEventArgs e) => Vm?.ClearCustomIcon();
 
+    private void OnSliceAccentSwatchClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string color })
+        {
+            Vm?.ApplySelectedSlotAccent(color);
+        }
+    }
+
+    private void OnSliceAccentThemeDefaultClick(object sender, RoutedEventArgs e) => Vm?.ClearSelectedSlotAccent();
+
+    private void OnVectorIconAutoClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm)
+        {
+            vm.SelectedSlotVectorIconKey = null;
+        }
+    }
+
+    private void OnVectorIconClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm && sender is Button { CommandParameter: string key })
+        {
+            vm.SelectedSlotVectorIconKey = key;
+        }
+    }
+
     private void OnOpenTaskbarPickerClick(object sender, RoutedEventArgs e)
     {
         if (Vm is not { } vm)

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
+using CyberLaunch.App.Overlay.Controls;
 using CyberLaunch.Core.Config;
 using CyberLaunch.Core.Platform;
 
@@ -146,6 +147,21 @@ public sealed class SliceSlotItemViewModel : INotifyPropertyChanged
     }
 
     public bool HasIcon => Icon is not null;
+
+    public bool HasVectorIcon =>
+        Item.ActionType != ActionType.Empty &&
+        BuiltInVectorIcons.TryGetByKey(Item.VectorIconKey, out _);
+
+    public Geometry? VectorIconGeometry =>
+        Item.ActionType != ActionType.Empty &&
+        BuiltInVectorIcons.TryGetByKey(Item.VectorIconKey, out var geometry)
+            ? geometry
+            : null;
+
+    public bool ShowImageIcon => !HasVectorIcon && HasIcon;
+    public bool ShowFallbackDot => !HasVectorIcon && !HasIcon;
+    public bool HasAccentOverride => !string.IsNullOrWhiteSpace(Item.AccentOverride);
+    public string AccentColor => string.IsNullOrWhiteSpace(Item.AccentOverride) ? "#00E5FF" : Item.AccentOverride!;
 
     public bool IsTargetMissing => _isTargetMissing;
 
@@ -301,6 +317,62 @@ public sealed class ThemeCardViewModel : INotifyPropertyChanged
             }
         }
     }
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}
+
+/// <summary>
+/// One curated built-in vector icon in the Selected Slice picker (live-localized tooltip, cyan border when selected).
+/// </summary>
+public sealed class VectorIconOptionViewModel : INotifyPropertyChanged
+{
+    private string _displayName;
+    private bool _isSelected;
+
+    public VectorIconOptionViewModel(string key, string localizationKey, Geometry geometry, string displayName)
+    {
+        Key = key;
+        LocalizationKey = localizationKey;
+        Geometry = geometry;
+        _displayName = displayName;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Key { get; }
+    public string LocalizationKey { get; }
+    public Geometry Geometry { get; }
+
+    public string DisplayName
+    {
+        get => _displayName;
+        private set
+        {
+            if (!string.Equals(_displayName, value, StringComparison.Ordinal))
+            {
+                _displayName = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (_isSelected != value)
+            {
+                _isSelected = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public void Refresh(Func<string, string> translate) => DisplayName = translate(LocalizationKey);
+
+    public override string ToString() => DisplayName;
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));

@@ -111,6 +111,18 @@
                 </StackPanel>
 
                 <StackPanel Style="{StaticResource StudioFieldBlockStyle}">
+                    <CheckBox Style="{StaticResource CyberToggleSwitchStyle}"
+                              IsChecked="{Binding ShowDigitBadges}">
+                        <TextBlock Text="{loc:Tr studio.appearance.showDigitBadges}"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap" />
+                    </CheckBox>
+                    <TextBlock Style="{StaticResource StudioHintTextStyle}"
+                               Margin="0,4,54,0"
+                               Text="{loc:Tr studio.appearance.showDigitBadgesHint}" />
+                </StackPanel>
+
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Right" Style="{StaticResource StudioValueReadoutStyle}" Text="{Binding GlowIntensity, StringFormat={}{0:P0}}" />
                         <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.appearance.glowIntensity}" />

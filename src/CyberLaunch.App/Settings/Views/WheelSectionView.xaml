@@ -16,6 +16,13 @@
                                Text="{loc:Tr studio.wheel.slotsHeader}" />
                 </DockPanel>
 
+                <TextBlock Style="{StaticResource StudioHintTextStyle}"
+                           Margin="0,-4,0,10">
+                    <Run Text="{loc:Tr studio.wheel.dragReorderHint}" />
+                    <LineBreak />
+                    <Run Text="{loc:Tr studio.wheel.quickActionsHint}" Foreground="#5B6B84" />
+                </TextBlock>
+
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -82,14 +89,33 @@
                                             Background="#152033"
                                             BorderBrush="#2E3F5B"
                                             BorderThickness="1"
-                                            Visibility="{Binding HasIcon, Converter={StaticResource InverseBoolToVis}}">
+                                            Visibility="{Binding ShowFallbackDot, Converter={StaticResource BoolToVis}}">
                                         <Ellipse Width="5" Height="5" Fill="#3A4D6B" />
                                     </Border>
+                                    <Path Data="{Binding VectorIconGeometry}"
+                                          Width="15"
+                                          Height="15"
+                                          Stretch="Uniform"
+                                          Stroke="{Binding AccentColor, Converter={StaticResource HexToBrush}}"
+                                          StrokeThickness="1.5"
+                                          StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          Visibility="{Binding HasVectorIcon, Converter={StaticResource BoolToVis}}" />
                                     <Image Source="{Binding Icon}"
                                            Width="18"
                                            Height="18"
                                            RenderOptions.BitmapScalingMode="HighQuality"
-                                           Visibility="{Binding HasIcon, Converter={StaticResource BoolToVis}}" />
+                                           Visibility="{Binding ShowImageIcon, Converter={StaticResource BoolToVis}}" />
+                                    <Ellipse Width="6"
+                                             Height="6"
+                                             HorizontalAlignment="Right"
+                                             VerticalAlignment="Bottom"
+                                             Margin="0,0,-2,-2"
+                                             Stroke="#0B111C"
+                                             StrokeThickness="1"
+                                             Fill="{Binding AccentColor, Converter={StaticResource HexToBrush}}"
+                                             Visibility="{Binding HasAccentOverride, Converter={StaticResource BoolToVis}}" />
                                 </Grid>
 
                                 <TextBlock Grid.Column="2"
@@ -163,14 +189,24 @@
                                    Width="28"
                                    Height="28"
                                    RenderOptions.BitmapScalingMode="HighQuality"
-                                   Visibility="{Binding SelectedSlotIcon, Converter={StaticResource NotEmptyToVis}}" />
+                                   Visibility="{Binding ShowSelectedSlotImage, Converter={StaticResource BoolToVis}}" />
+                            <Path Data="{Binding SelectedSlotVectorGeometry}"
+                                  Width="22"
+                                  Height="22"
+                                  Stretch="Uniform"
+                                  Stroke="{Binding SelectedSlotAccentPreview, Converter={StaticResource HexToBrush}}"
+                                  StrokeThickness="1.6"
+                                  StrokeLineJoin="Round"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Visibility="{Binding HasSelectedSlotVectorIcon, Converter={StaticResource BoolToVis}}" />
                             <Path Data="{StaticResource NavIconWheel}"
                                   Width="20"
                                   Height="20"
                                   Stretch="Uniform"
                                   Stroke="#3A4D6B"
                                   StrokeThickness="1.5"
-                                  Visibility="{Binding SelectedSlotIcon, Converter={StaticResource EmptyToVis}}" />
+                                  Visibility="{Binding ShowSelectedSlotPlaceholder, Converter={StaticResource BoolToVis}}" />
                         </Grid>
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -253,6 +289,120 @@
                                 Click="OnBrowseFolderClick" />
                     </StackPanel>
                 </StackPanel>
+
+                <!-- Slice appearance: accent override + built-in vector icon -->
+                <Border Background="#0B111C"
+                        BorderBrush="#223047"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="12,10"
+                        Margin="0,0,0,14"
+                        Visibility="{Binding ShowAdvancedSlotOptions, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <!-- Accent color -->
+                        <DockPanel Margin="0,0,0,6">
+                            <Border DockPanel.Dock="Left"
+                                    Width="14" Height="14"
+                                    CornerRadius="4"
+                                    Margin="0,0,8,0"
+                                    VerticalAlignment="Center"
+                                    BorderBrush="#334155"
+                                    BorderThickness="1"
+                                    Background="{Binding SelectedSlotAccentPreview, Converter={StaticResource HexToBrush}}" />
+                            <TextBlock Style="{StaticResource StudioFieldLabelStyle}"
+                                       Margin="0"
+                                       VerticalAlignment="Center"
+                                       Text="{loc:Tr studio.wheel.accentColor}" />
+                        </DockPanel>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="92" />
+                            </Grid.ColumnDefinitions>
+                            <ItemsControl Grid.Column="0" ItemsSource="{Binding SliceAccentSwatches}" VerticalAlignment="Center">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource SwatchButtonStyle}"
+                                                Margin="0,2,5,2"
+                                                Tag="{Binding}"
+                                                ToolTip="{Binding}"
+                                                Click="OnSliceAccentSwatchClick" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource GhostIconButtonStyle}"
+                                    Content="{loc:Tr studio.wheel.accentThemeDefault}"
+                                    FontSize="11"
+                                    Padding="8,4"
+                                    Margin="4,0,6,0"
+                                    VerticalAlignment="Center"
+                                    IsEnabled="{Binding HasSelectedSlotAccent}"
+                                    Click="OnSliceAccentThemeDefaultClick" />
+                            <TextBox Grid.Column="2"
+                                     FontFamily="Cascadia Mono, Consolas"
+                                     VerticalAlignment="Center"
+                                     Tag="#RRGGBB"
+                                     Text="{Binding SelectedSlotAccentText, UpdateSourceTrigger=PropertyChanged}" />
+                        </Grid>
+
+                        <!-- Built-in vector icon picker -->
+                        <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.wheel.vectorIcon}" />
+                        <Grid Margin="0,2,0,-6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.Resources>
+                                <Style x:Key="VectorIconTileStyle" TargetType="Button" BasedOn="{StaticResource VisualOptionCardStyle}">
+                                    <Setter Property="Margin" Value="0,0,6,6" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MinWidth" Value="32" />
+                                    <Setter Property="Height" Value="32" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Center" />
+                                </Style>
+                            </Grid.Resources>
+                            <Button Grid.Column="0"
+                                    Style="{StaticResource VectorIconTileStyle}"
+                                    VerticalAlignment="Top"
+                                    Tag="{Binding IsVectorIconAuto}"
+                                    Padding="10,0"
+                                    ToolTip="{loc:Tr studio.wheel.vectorIconAuto}"
+                                    Click="OnVectorIconAutoClick">
+                                <TextBlock Text="{loc:Tr studio.wheel.vectorIconAuto}" FontSize="11" FontWeight="SemiBold" />
+                            </Button>
+                            <ItemsControl Grid.Column="1" ItemsSource="{Binding VectorIconOptions}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource VectorIconTileStyle}"
+                                                Width="32"
+                                                Tag="{Binding IsSelected}"
+                                                ToolTip="{Binding DisplayName}"
+                                                CommandParameter="{Binding Key}"
+                                                Click="OnVectorIconClick">
+                                            <Path Data="{Binding Geometry}"
+                                                  Width="16"
+                                                  Height="16"
+                                                  Stretch="Uniform"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  StrokeThickness="1.5"
+                                                  StrokeLineJoin="Round"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round" />
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Grid>
+                    </StackPanel>
+                </Border>
 
                 <Expander Style="{StaticResource StudioExpanderStyle}"
                           Header="{loc:Tr studio.wheel.advancedSlot}"
