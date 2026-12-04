@@ -78,7 +78,7 @@ public sealed class ConfigStoreTests : IDisposable
         File.WriteAllText(store.BackupPath, "{ bad backup");
 
         var loaded = store.Load();
-        Assert.Equal(2, loaded.SchemaVersion);
+        Assert.Equal(3, loaded.SchemaVersion);
         Assert.Equal(8, loaded.RootMenu.Slices.Count);
         Assert.Equal(4, loaded.RootMenu.Slices.Count(s => s.ActionType == ActionType.Empty));
     }
@@ -156,7 +156,7 @@ public sealed class ConfigStoreTests : IDisposable
 
         Assert.Equal("Main", normalized.RootMenu.Title);
         Assert.Equal(4, normalized.RootMenu.Slices.Count);
-        Assert.Equal("+ Добавить", normalized.RootMenu.Slices[0].Label);
+        Assert.Equal("+ Add", normalized.RootMenu.Slices[0].Label);
         Assert.Equal(string.Empty, normalized.RootMenu.Slices[0].Target);
         Assert.False(string.IsNullOrWhiteSpace(normalized.RootMenu.Slices[0].Id));
     }
@@ -172,7 +172,7 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(4, config.RootMenu.Slices.Count(s => s.ActionType == ActionType.Empty));
 
         var systemSubmenu = config.RootMenu.Slices.Single(s => s.ActionType == ActionType.Submenu);
-        Assert.Equal("Система", systemSubmenu.Label);
+        Assert.Equal("System", systemSubmenu.Label);
         Assert.NotNull(systemSubmenu.Children);
         Assert.Equal(5, systemSubmenu.Children!.Count);
         Assert.All(systemSubmenu.Children, c => Assert.Equal(ActionType.SystemCommand, c.ActionType));

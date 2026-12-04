@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using CyberLaunch.Core.Input;
+using CyberLaunch.Core.Localization;
 
 namespace CyberLaunch.Core.Config;
 
@@ -17,29 +19,40 @@ public static class ConfigValidator
 {
     public const int MinSlices = 4;
     public const int MaxSlices = 12;
+    public const int CurrentSchemaVersion = 3;
+    public const int MaxCustomHotkeys = 16;
 
-    public static AppConfig Normalize(AppConfig? config)
+    public static AppConfig Normalize(AppConfig? config) => Normalize(config, loc: null);
+
+    /// <summary>
+    /// Normalizes and migrates a configuration in place (v2 -> v3), clamping all numeric bounds.
+    /// When <paramref name="loc"/> is supplied, placeholder labels for empty/untitled slots are localized;
+    /// otherwise clean English defaults are used.
+    /// </summary>
+    public static AppConfig Normalize(AppConfig? config, ILocalizationService? loc)
     {
-        var result = config ?? DefaultConfigFactory.CreateDefault();
-        result.SchemaVersion = 2;
+        var result = config ?? DefaultConfigFactory.CreateDefault(loc: loc);
+        result.SchemaVersion = CurrentSchemaVersion;
+        result.UiLanguage = string.IsNullOrWhiteSpace(result.UiLanguage) ? "auto" : result.UiLanguage.Trim();
         result.Activation ??= new ActivationConfig();
         result.Display ??= new DisplayConfig();
         result.Layout ??= new LayoutConfig();
         result.Theme ??= new ThemeConfig();
         result.Taskbar ??= new TaskbarConfig();
-        result.RootMenu ??= DefaultConfigFactory.CreateDefault().RootMenu;
+        result.RootMenu ??= DefaultConfigFactory.CreateDefault(loc: loc).RootMenu;
         result.CustomLayoutPresets ??= [];
         result.CustomThemePresets ??= [];
 
         result.Activation.HoverDwellMs = Math.Clamp(result.Activation.HoverDwellMs, 0, 2000);
-        result.Activation.FallbackHotkey ??= string.Empty;
+        NormalizeHotkeys(result.Activation);
+        NormalizeDisplay(result.Display);
 
         NormalizeLayout(result.Layout);
         NormalizeTheme(result.Theme);
 
         result.Taskbar.HeightDip = ClampFinite(result.Taskbar.HeightDip, 28, 72, 42);
 
-        NormalizeMenuNode(result.RootMenu, padToMinimum: true);
+        NormalizeMenuNode(result.RootMenu, padToMinimum: true, loc);
 
         foreach (var preset in result.CustomLayoutPresets)
         {
@@ -54,6 +67,55 @@ public static class ConfigValidator
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Migrates the legacy v2 <see cref="ActivationConfig.FallbackHotkey"/> into <see cref="ActivationConfig.CustomHotkeys"/>
+    /// and canonicalizes/deduplicates the list. Unparseable entries are dropped.
+    /// </summary>
+    private static void NormalizeHotkeys(ActivationConfig activation)
+    {
+        var source = activation.CustomHotkeys ?? [];
+        var legacy = activation.FallbackHotkey;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var normalized = new List<string>(source.Count + 1);
+
+        void AddHotkey(string? text)
+        {
+            if (normalized.Count >= MaxCustomHotkeys || !HotkeyParser.TryParse(text, out var descriptor))
+            {
+                return;
+            }
+
+            if (seen.Add(descriptor.CanonicalText))
+            {
+                normalized.Add(descriptor.CanonicalText);
+            }
+        }
+
+        foreach (var hotkey in source)
+        {
+            AddHotkey(hotkey);
+        }
+
+        if (!string.IsNullOrWhiteSpace(legacy))
+        {
+            AddHotkey(legacy);
+        }
+
+        activation.CustomHotkeys = normalized;
+        activation.FallbackHotkey = string.Empty;
+    }
+
+    private static void NormalizeDisplay(DisplayConfig display)
+    {
+        // DisableAllAnimations and the legacy v2 "reducedMotion" alias share one backing field;
+        // re-assigning keeps both views explicitly in sync after deserialization.
+        display.DisableAllAnimations = display.DisableAllAnimations || display.ReducedMotion;
+        display.PinnedMonitorDevice = string.IsNullOrWhiteSpace(display.PinnedMonitorDevice)
+            ? null
+            : display.PinnedMonitorDevice.Trim();
     }
 
     private static void NormalizeLayout(LayoutConfig layout)
@@ -85,9 +147,11 @@ public static class ConfigValidator
         theme.BackdropDimOpacity = ClampFinite(theme.BackdropDimOpacity, 0.0, 0.60, 0.0);
     }
 
-    private static void NormalizeMenuNode(MenuNode node, bool padToMinimum)
+    private static void NormalizeMenuNode(MenuNode node, bool padToMinimum, ILocalizationService? loc)
     {
-        node.Title = string.IsNullOrWhiteSpace(node.Title) ? "Main" : node.Title.Trim();
+        node.Title = string.IsNullOrWhiteSpace(node.Title)
+            ? DefaultConfigFactory.Localize(loc, "defaults.rootTitle", "Main")
+            : node.Title.Trim();
         node.Slices ??= [];
 
         if (node.Slices.Count > MaxSlices)
@@ -99,20 +163,25 @@ public static class ConfigValidator
         {
             while (node.Slices.Count < MinSlices)
             {
-                node.Slices.Add(DefaultConfigFactory.CreateEmptySlot());
+                node.Slices.Add(DefaultConfigFactory.CreateEmptySlot(loc: loc));
             }
         }
 
         for (var i = 0; i < node.Slices.Count; i++)
         {
-            var slice = node.Slices[i] ?? DefaultConfigFactory.CreateEmptySlot();
-            NormalizeSlice(slice);
+            var slice = node.Slices[i] ?? DefaultConfigFactory.CreateEmptySlot(loc: loc);
+            NormalizeSlice(slice, loc);
             node.Slices[i] = slice;
         }
     }
 
-    private static void NormalizeSlice(SliceItem slice)
+    /// <summary>
+    /// Normalizes a single slice (and its submenu children recursively).
+    /// </summary>
+    public static void NormalizeSlice(SliceItem slice, ILocalizationService? loc = null)
     {
+        ArgumentNullException.ThrowIfNull(slice);
+
         slice.Id = string.IsNullOrWhiteSpace(slice.Id) ? Guid.NewGuid().ToString("N") : slice.Id;
         slice.Target ??= string.Empty;
         slice.Arguments ??= string.Empty;
@@ -120,7 +189,9 @@ public static class ConfigValidator
 
         if (slice.ActionType == ActionType.Empty)
         {
-            slice.Label = string.IsNullOrWhiteSpace(slice.Label) ? "+ Добавить" : slice.Label;
+            slice.Label = string.IsNullOrWhiteSpace(slice.Label)
+                ? DefaultConfigFactory.Localize(loc, "defaults.emptySlot", "+ Add")
+                : slice.Label;
             slice.Target = string.Empty;
             slice.Arguments = string.Empty;
             slice.WorkingDirectory = string.Empty;
@@ -128,7 +199,9 @@ public static class ConfigValidator
             return;
         }
 
-        slice.Label = string.IsNullOrWhiteSpace(slice.Label) ? "Без названия" : slice.Label;
+        slice.Label = string.IsNullOrWhiteSpace(slice.Label)
+            ? DefaultConfigFactory.Localize(loc, "defaults.untitled", "Untitled")
+            : slice.Label;
 
         if (slice.ActionType == ActionType.Submenu)
         {
@@ -140,8 +213,8 @@ public static class ConfigValidator
 
             for (var i = 0; i < slice.Children.Count; i++)
             {
-                var child = slice.Children[i] ?? DefaultConfigFactory.CreateEmptySlot();
-                NormalizeSlice(child);
+                var child = slice.Children[i] ?? DefaultConfigFactory.CreateEmptySlot(loc: loc);
+                NormalizeSlice(child, loc);
                 slice.Children[i] = child;
             }
         }
@@ -283,7 +356,7 @@ public sealed class ConfigStore : IConfigStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         var json = File.ReadAllText(sourcePath);
-        var loaded = JsonSerializer.Deserialize<AppConfig>(json, ConfigJsonOptions.Default)
+        var loaded = ConfigPortabilityService.DeserializeAnyConfig(json, out _)
             ?? throw new InvalidDataException("Configuration file is empty or null.");
         return ConfigValidator.Normalize(loaded);
     }

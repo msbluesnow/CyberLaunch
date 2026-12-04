@@ -1,3 +1,5 @@
+using CyberLaunch.Core.Localization;
+
 namespace CyberLaunch.Core.Config;
 
 public static class BuiltInPresets
@@ -223,18 +225,24 @@ public static class BuiltInPresets
 
 public static class DefaultConfigFactory
 {
-    public static AppConfig CreateDefault(string? detectedBrowserTarget = null, string? detectedBrowserLabel = null)
+    public const string AutoDefaultBrowserTarget = "AUTO_DEFAULT_BROWSER";
+
+    public static AppConfig CreateDefault(
+        string? detectedBrowserTarget = null,
+        string? detectedBrowserLabel = null,
+        ILocalizationService? loc = null)
     {
         var browserTarget = string.IsNullOrWhiteSpace(detectedBrowserTarget)
-            ? "AUTO_DEFAULT_BROWSER"
+            ? AutoDefaultBrowserTarget
             : detectedBrowserTarget;
         var browserLabel = string.IsNullOrWhiteSpace(detectedBrowserLabel)
-            ? "Браузер"
+            ? Localize(loc, "defaults.browser", "Browser")
             : detectedBrowserLabel;
 
         return new AppConfig
         {
-            SchemaVersion = 2,
+            SchemaVersion = ConfigValidator.CurrentSchemaVersion,
+            UiLanguage = "auto",
             Activation = new ActivationConfig(),
             Display = new DisplayConfig(),
             Layout = BuiltInPresets.LayoutPresets[0].Layout.Clone(),
@@ -242,7 +250,7 @@ public static class DefaultConfigFactory
             Taskbar = new TaskbarConfig(),
             RootMenu = new MenuNode
             {
-                Title = "Main",
+                Title = Localize(loc, "defaults.rootTitle", "Main"),
                 Slices =
                 [
                     new SliceItem
@@ -255,74 +263,100 @@ public static class DefaultConfigFactory
                     new SliceItem
                     {
                         Id = "slot-explorer",
-                        Label = "Проводник",
+                        Label = Localize(loc, "defaults.explorer", "Explorer"),
                         ActionType = ActionType.OpenFolder,
                         Target = "shell:MyComputerFolder"
                     },
                     new SliceItem
                     {
                         Id = "slot-terminal",
-                        Label = "Терминал",
+                        Label = Localize(loc, "defaults.terminal", "Terminal"),
                         ActionType = ActionType.LaunchApp,
                         Target = "wt.exe"
                     },
                     new SliceItem
                     {
                         Id = "slot-system",
-                        Label = "Система",
+                        Label = Localize(loc, "defaults.system", "System"),
                         ActionType = ActionType.Submenu,
                         Children =
                         [
                             new SliceItem
                             {
                                 Id = "sys-lock",
-                                Label = "Блокировка",
+                                Label = Localize(loc, "defaults.sysLock", "Lock"),
                                 ActionType = ActionType.SystemCommand,
                                 Target = nameof(SystemCommandKind.Lock)
                             },
                             new SliceItem
                             {
                                 Id = "sys-sleep",
-                                Label = "Сон",
+                                Label = Localize(loc, "defaults.sysSleep", "Sleep"),
                                 ActionType = ActionType.SystemCommand,
                                 Target = nameof(SystemCommandKind.Sleep)
                             },
                             new SliceItem
                             {
                                 Id = "sys-taskmgr",
-                                Label = "Диспетчер",
+                                Label = Localize(loc, "defaults.sysTaskManager", "Task Manager"),
                                 ActionType = ActionType.SystemCommand,
                                 Target = nameof(SystemCommandKind.TaskManager)
                             },
                             new SliceItem
                             {
                                 Id = "sys-run",
-                                Label = "Выполнить",
+                                Label = Localize(loc, "defaults.sysRunDialog", "Run"),
                                 ActionType = ActionType.SystemCommand,
                                 Target = nameof(SystemCommandKind.RunDialog)
                             },
                             new SliceItem
                             {
                                 Id = "sys-restart-explorer",
-                                Label = "Explorer ↻",
+                                Label = Localize(loc, "defaults.sysRestartExplorer", "Restart Explorer"),
                                 ActionType = ActionType.SystemCommand,
                                 Target = nameof(SystemCommandKind.RestartExplorer)
                             }
                         ]
                     },
-                    CreateEmptySlot("slot-empty-1"),
-                    CreateEmptySlot("slot-empty-2"),
-                    CreateEmptySlot("slot-empty-3"),
-                    CreateEmptySlot("slot-empty-4")
+                    CreateEmptySlot("slot-empty-1", loc),
+                    CreateEmptySlot("slot-empty-2", loc),
+                    CreateEmptySlot("slot-empty-3", loc),
+                    CreateEmptySlot("slot-empty-4", loc)
                 ]
             }
         };
     }
 
-    public static SliceItem CreateEmptySlot(string? id = null) => new()
+    public static SliceItem CreateEmptySlot(string? id = null, ILocalizationService? loc = null) => new()
     {
         Id = id ?? Guid.NewGuid().ToString("N"),
-        Label = "+ Добавить",
+        Label = Localize(loc, "defaults.emptySlot", "+ Add"),
         ActionType = ActionType.Empty
     };
+
+    /// <summary>
+    /// Returns the localized string for <paramref name="key"/>, or <paramref name="englishFallback"/> when no
+    /// localization service is available or the key is missing (service echoes the key back).
+    /// </summary>
+    public static string Localize(ILocalizationService? loc, string key, string englishFallback)
+    {
+        if (loc is null)
+        {
+            return englishFallback;
+        }
+
+        string value;
+        try
+        {
+            value = loc.Get(key);
+        }
+        catch
+        {
+            return englishFallback;
+        }
+
+        return string.IsNullOrWhiteSpace(value) || string.Equals(value, key, StringComparison.Ordinal)
+            ? englishFallback
+            : value;
+    }
 }
