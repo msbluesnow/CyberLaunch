@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using CyberLaunch.App.Localization;
 using CyberLaunch.Core.Config;
 using CyberLaunch.Core.Geometry;
 using HitTestResult = CyberLaunch.Core.Geometry.HitTestResult;
@@ -202,7 +203,7 @@ public class CyberOverlayCanvas : FrameworkElement
     {
         StopAnimations();
 
-        if (reducedMotion)
+        if (reducedMotion || DisableAllAnimations)
         {
             Opacity = 1.0;
             InvalidateVisual();
@@ -611,7 +612,7 @@ public class CyberOverlayCanvas : FrameworkElement
         var isEmpty = item is null || item.ActionType == ActionType.Empty;
         var accent = ParseColor(item?.AccentOverride, palette.Accent);
 
-        var hasHoverOffset = isHovered &&
+        var hasHoverOffset = isHovered && !DisableAllAnimations &&
                              (Math.Abs(slice.HoverOffsetVector.X) > 0.01 || Math.Abs(slice.HoverOffsetVector.Y) > 0.01);
         if (hasHoverOffset)
         {
@@ -743,7 +744,7 @@ public class CyberOverlayCanvas : FrameworkElement
         // Draw Label
         if (showLabel)
         {
-            var labelText = string.IsNullOrWhiteSpace(item?.Label) ? "+ Добавить" : item!.Label;
+            var labelText = ResolveSliceLabel(item, isEmpty);
             var fontSize = Math.Clamp(palette.FontSize * (avail < 56 ? 0.84 : 0.94), 9.0, 15.0);
             var maxWidth = slice.EffectiveShape == ItemShape.Sector
                 ? Math.Max(42, avail * 1.08)
@@ -1059,12 +1060,35 @@ public class CyberOverlayCanvas : FrameworkElement
         }
     }
 
+    private static string ResolveSliceLabel(SliceItem? item, bool isEmpty)
+    {
+        var label = item?.Label;
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return LocalizationManager.Instance.Get("overlay.emptySlotHint");
+        }
+
+        if (isEmpty)
+        {
+            var trimmed = label.Trim();
+            if (trimmed == "+ Добавить" || trimmed == "+ Add")
+            {
+                return LocalizationManager.Instance.Get("overlay.emptySlotHint");
+            }
+        }
+
+        return label;
+    }
+
     private (string Title, string? BreadcrumbText) ResolveHubTexts()
     {
         var hoveredItem = HoveredSlotIndex >= 0 ? GetSliceItem(HoveredSlotIndex) : null;
+        var hoveredEmpty = hoveredItem is not null && hoveredItem.ActionType == ActionType.Empty;
         var title = hoveredItem is not null && !string.IsNullOrWhiteSpace(hoveredItem.Label)
-            ? hoveredItem.Label
-            : (string.IsNullOrWhiteSpace(MenuNode?.Title) ? "Main" : MenuNode!.Title);
+            ? ResolveSliceLabel(hoveredItem, hoveredEmpty)
+            : (string.IsNullOrWhiteSpace(MenuNode?.Title)
+                ? LocalizationManager.Instance.Get("overlay.rootTitleFallback")
+                : MenuNode!.Title);
 
         var crumbText = Breadcrumbs is { Count: > 1 }
             ? string.Join(" › ", Breadcrumbs)

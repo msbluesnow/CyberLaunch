@@ -15,6 +15,8 @@ public partial class BackdropDimWindow : Window
         InitializeComponent();
     }
 
+    public bool DisableAllAnimations { get; set; }
+
     public event EventHandler? BackdropClicked;
 
     public void ShowDim(MonitorInfo monitor, double backdropDimOpacity)
@@ -30,6 +32,7 @@ public partial class BackdropDimWindow : Window
         Height = Math.Max(1.0, monitor.BoundsDip.Height);
 
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
+        _windowPositioner.SetDwmTransitionsDisabled(hwnd, DisableAllAnimations);
         _windowPositioner.SetPhysicalBounds(hwnd, monitor.BoundsPx, topmost: true, activate: false);
 
         if (!IsVisible)
@@ -56,6 +59,7 @@ public partial class BackdropDimWindow : Window
         if (hwnd != nint.Zero)
         {
             _windowPositioner.ApplyToolWindowStyle(hwnd);
+            _windowPositioner.SetDwmTransitionsDisabled(hwnd, DisableAllAnimations);
         }
     }
 

@@ -1,21 +1,28 @@
-using System.Runtime.InteropServices;
+﻿using CyberLaunch.App.Localization;
 using Drawing = System.Drawing;
-using Drawing2D = System.Drawing.Drawing2D;
 using Forms = System.Windows.Forms;
 
 namespace CyberLaunch.App.Tray;
 
 public sealed class TrayIconController : IDisposable
 {
+    private const int MaxNotifyIconTextLength = 63;
+
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly Forms.ContextMenuStrip _contextMenu;
+    private readonly Forms.ToolStripMenuItem _openMenuItem;
+    private readonly Forms.ToolStripMenuItem _openSettingsItem;
+    private readonly Forms.ToolStripMenuItem _reloadConfigItem;
     private readonly Forms.ToolStripMenuItem _winHookItem;
+    private readonly Forms.ToolStripMenuItem _exitItem;
     private readonly Drawing.Icon _trayIcon;
+    private readonly bool _ownsTrayIcon;
+    private Action? _pendingBalloonClick;
     private bool _disposed;
 
     public TrayIconController(bool initialWinHookEnabled = true)
     {
-        _trayIcon = CreateCyberRingIcon();
+        (_trayIcon, _ownsTrayIcon) = LoadTrayIcon();
 
         _contextMenu = new Forms.ContextMenuStrip
         {
@@ -26,40 +33,41 @@ public sealed class TrayIconController : IDisposable
             Renderer = new CyberMenuRenderer()
         };
 
-        var openMenuItem = new Forms.ToolStripMenuItem("Открыть меню");
-        openMenuItem.Click += (_, _) => OpenMenuRequested?.Invoke(this, EventArgs.Empty);
+        _openMenuItem = new Forms.ToolStripMenuItem();
+        _openMenuItem.Click += (_, _) => OpenMenuRequested?.Invoke(this, EventArgs.Empty);
 
-        var openSettingsItem = new Forms.ToolStripMenuItem("Настройки");
-        openSettingsItem.Click += (_, _) => OpenSettingsRequested?.Invoke(this, EventArgs.Empty);
+        _openSettingsItem = new Forms.ToolStripMenuItem();
+        _openSettingsItem.Click += (_, _) => OpenSettingsRequested?.Invoke(this, EventArgs.Empty);
 
-        var reloadConfigItem = new Forms.ToolStripMenuItem("Перезагрузить конфиг");
-        reloadConfigItem.Click += (_, _) => ReloadConfigRequested?.Invoke(this, EventArgs.Empty);
+        _reloadConfigItem = new Forms.ToolStripMenuItem();
+        _reloadConfigItem.Click += (_, _) => ReloadConfigRequested?.Invoke(this, EventArgs.Empty);
 
-        _winHookItem = new Forms.ToolStripMenuItem("Перехват клавиши Win")
+        _winHookItem = new Forms.ToolStripMenuItem
         {
             Checked = initialWinHookEnabled,
             CheckOnClick = false
         };
         _winHookItem.Click += (_, _) => ToggleWinHookRequested?.Invoke(this, EventArgs.Empty);
 
-        var exitItem = new Forms.ToolStripMenuItem("Выход");
-        exitItem.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
+        _exitItem = new Forms.ToolStripMenuItem();
+        _exitItem.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
 
-        _contextMenu.Items.Add(openMenuItem);
-        _contextMenu.Items.Add(openSettingsItem);
-        _contextMenu.Items.Add(reloadConfigItem);
+        _contextMenu.Items.Add(_openMenuItem);
+        _contextMenu.Items.Add(_openSettingsItem);
+        _contextMenu.Items.Add(_reloadConfigItem);
         _contextMenu.Items.Add(new Forms.ToolStripSeparator());
         _contextMenu.Items.Add(_winHookItem);
         _contextMenu.Items.Add(new Forms.ToolStripSeparator());
-        _contextMenu.Items.Add(exitItem);
+        _contextMenu.Items.Add(_exitItem);
 
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _trayIcon,
-            Text = "Cyber Launch",
             ContextMenuStrip = _contextMenu,
             Visible = true
         };
+
+        ApplyLocalizedText();
 
         _notifyIcon.MouseClick += (_, e) =>
         {
@@ -69,6 +77,10 @@ public sealed class TrayIconController : IDisposable
             }
         };
         _notifyIcon.DoubleClick += (_, _) => OpenSettingsRequested?.Invoke(this, EventArgs.Empty);
+        _notifyIcon.BalloonTipClicked += OnBalloonTipClicked;
+        _notifyIcon.BalloonTipClosed += OnBalloonTipClosed;
+
+        LocalizationManager.Instance.LanguageChanged += OnLanguageChanged;
     }
 
     public event EventHandler? OpenMenuRequested;
@@ -87,6 +99,20 @@ public sealed class TrayIconController : IDisposable
         _winHookItem.Checked = enabled;
     }
 
+    /// <summary>
+    /// Shows a warning balloon. <paramref name="onBalloonClicked"/> runs (once) only if the user clicks this balloon.
+    /// </summary>
+    public void ShowErrorBalloon(string title, string message, Action? onBalloonClicked = null)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _pendingBalloonClick = onBalloonClicked;
+        _notifyIcon.ShowBalloonTip(5000, title ?? string.Empty, string.IsNullOrEmpty(message) ? " " : message, Forms.ToolTipIcon.Warning);
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -95,58 +121,95 @@ public sealed class TrayIconController : IDisposable
         }
 
         _disposed = true;
+        LocalizationManager.Instance.LanguageChanged -= OnLanguageChanged;
+        _notifyIcon.BalloonTipClicked -= OnBalloonTipClicked;
+        _notifyIcon.BalloonTipClosed -= OnBalloonTipClosed;
+        _pendingBalloonClick = null;
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _contextMenu.Dispose();
-        _trayIcon.Dispose();
+        if (_ownsTrayIcon)
+        {
+            _trayIcon.Dispose();
+        }
     }
 
-    private static Drawing.Icon CreateCyberRingIcon()
+    private void OnBalloonTipClicked(object? sender, EventArgs e)
     {
-        using var bitmap = new Drawing.Bitmap(32, 32, Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using var graphics = Drawing.Graphics.FromImage(bitmap);
-        graphics.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
-        graphics.Clear(Drawing.Color.Transparent);
+        var callback = _pendingBalloonClick;
+        _pendingBalloonClick = null;
+        callback?.Invoke();
+    }
 
-        // Dark circular backdrop
-        using var bgBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(245, 11, 16, 27));
-        graphics.FillEllipse(bgBrush, 1.5f, 1.5f, 29f, 29f);
+    private void OnBalloonTipClosed(object? sender, EventArgs e) => _pendingBalloonClick = null;
 
-        // Subtle outer glow halo
-        using var glowPen = new Drawing.Pen(Drawing.Color.FromArgb(80, 0, 229, 255), 3.6f);
-        graphics.DrawEllipse(glowPen, 3.5f, 3.5f, 25f, 25f);
-
-        // Segmented cyan cyber ring arcs
-        using var ringPen = new Drawing.Pen(Drawing.Color.FromArgb(255, 0, 229, 255), 2.4f)
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
         {
-            StartCap = Drawing2D.LineCap.Round,
-            EndCap = Drawing2D.LineCap.Round
-        };
-        graphics.DrawArc(ringPen, 3.5f, 3.5f, 25f, 25f, -72f, 140f);
-        graphics.DrawArc(ringPen, 3.5f, 3.5f, 25f, 25f, 108f, 140f);
+            return;
+        }
 
-        // Inner reticle ring + core dot
-        using var innerRingPen = new Drawing.Pen(Drawing.Color.FromArgb(170, 0, 229, 255), 1.4f);
-        graphics.DrawEllipse(innerRingPen, 9.5f, 9.5f, 13f, 13f);
+        if (_contextMenu.InvokeRequired)
+        {
+            try
+            {
+                _contextMenu.BeginInvoke(new Action(ApplyLocalizedText));
+            }
+            catch (InvalidOperationException)
+            {
+                // Handle not created yet / already destroyed.
+                ApplyLocalizedText();
+            }
 
-        using var coreBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(255, 0, 229, 255));
-        graphics.FillEllipse(coreBrush, 13f, 13f, 6f, 6f);
+            return;
+        }
 
-        nint hIcon = bitmap.GetHicon();
+        ApplyLocalizedText();
+    }
+
+    private void ApplyLocalizedText()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var loc = LocalizationManager.Instance;
+        _openMenuItem.Text = loc.Get("tray.openMenu");
+        _openSettingsItem.Text = loc.Get("tray.settings");
+        _reloadConfigItem.Text = loc.Get("tray.reloadConfig");
+        _winHookItem.Text = loc.Get("tray.interceptWinKey");
+        _exitItem.Text = loc.Get("tray.exit");
+
+        var tooltip = loc.Get("tray.tooltip");
+        if (tooltip.Length > MaxNotifyIconTextLength)
+        {
+            tooltip = tooltip[..MaxNotifyIconTextLength];
+        }
+
+        _notifyIcon.Text = tooltip;
+    }
+
+    private static (Drawing.Icon Icon, bool Owned) LoadTrayIcon()
+    {
         try
         {
-            using var tempIcon = Drawing.Icon.FromHandle(hIcon);
-            return (Drawing.Icon)tempIcon.Clone();
+            var info = System.Windows.Application.GetResourceStream(
+                new Uri("pack://application:,,,/Assets/cyberlaunch.ico"));
+            if (info is not null)
+            {
+                using var stream = info.Stream;
+                return (new Drawing.Icon(stream), true);
+            }
         }
-        finally
+        catch
         {
-            DestroyIcon(hIcon);
+            // Running without a WPF application / pack URI: fall back below.
         }
-    }
 
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyIcon(nint hIcon);
+        return (Drawing.SystemIcons.Application, false);
+    }
 
     private sealed class CyberMenuRenderer : Forms.ToolStripProfessionalRenderer
     {
