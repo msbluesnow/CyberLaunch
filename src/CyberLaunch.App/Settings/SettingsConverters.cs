@@ -71,3 +71,81 @@ public sealed class HexColorToBrushConverter : IValueConverter
         return brush;
     }
 }
+
+/// <summary>
+/// Two-way enum/int/string equality converter for RadioButton-based selectors:
+/// IsChecked="{Binding LayoutMode, Converter={StaticResource EqualsToBool}, ConverterParameter=EdgeArc}".
+/// </summary>
+public sealed class EqualsToBoolConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is not null && parameter is not null &&
+        string.Equals(value.ToString(), parameter.ToString(), StringComparison.OrdinalIgnoreCase);
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is not true || parameter is null)
+        {
+            return Binding.DoNothing;
+        }
+
+        var text = parameter.ToString() ?? string.Empty;
+        var underlying = Nullable.GetUnderlyingType(targetType) ?? targetType;
+
+        if (underlying.IsEnum)
+        {
+            return Enum.TryParse(underlying, text, ignoreCase: true, out var parsed) ? parsed! : Binding.DoNothing;
+        }
+
+        if (underlying == typeof(int))
+        {
+            return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : Binding.DoNothing;
+        }
+
+        return text;
+    }
+}
+
+/// <summary>
+/// Visible when bound value equals ConverterParameter (string comparison), otherwise Collapsed.
+/// </summary>
+public sealed class EqualsToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is not null && parameter is not null &&
+        string.Equals(value.ToString(), parameter.ToString(), StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
+
+/// <summary>
+/// Visible when the bound value is a non-null object / non-empty string (Invert flips the result).
+/// </summary>
+public sealed class NotEmptyToVisibilityConverter : IValueConverter
+{
+    public bool Invert { get; set; }
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var hasValue = value switch
+        {
+            null => false,
+            string s => !string.IsNullOrWhiteSpace(s),
+            int i => i > 0,
+            _ => true
+        };
+
+        if (Invert)
+        {
+            hasValue = !hasValue;
+        }
+
+        return hasValue ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}

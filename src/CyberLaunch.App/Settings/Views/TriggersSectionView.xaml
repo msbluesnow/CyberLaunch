@@ -1,0 +1,218 @@
+<UserControl x:Class="CyberLaunch.App.Settings.Views.TriggersSectionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:CyberLaunch.App.Localization"
+             xmlns:controls="clr-namespace:CyberLaunch.App.Settings.Controls">
+    <StackPanel>
+        <!-- Activation shortcuts -->
+        <Border Style="{StaticResource StudioCardStyle}">
+            <StackPanel>
+                <TextBlock Style="{StaticResource StudioSectionTitleStyle}" Text="{loc:Tr studio.triggers.activationTitle}" />
+
+                <CheckBox Style="{StaticResource CyberToggleSwitchStyle}" IsChecked="{Binding InterceptWinKey}">
+                    <TextBlock Text="{loc:Tr studio.triggers.interceptWinKey}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                </CheckBox>
+                <TextBlock Style="{StaticResource StudioHintTextStyle}"
+                           Margin="0,6,54,0"
+                           Text="{loc:Tr studio.triggers.interceptWinKeyHint}" />
+
+                <Border Style="{StaticResource StudioDividerStyle}" Margin="0,16,0,14" />
+
+                <TextBlock Text="{loc:Tr studio.triggers.customHotkeysTitle}"
+                           Foreground="#F1F5F9"
+                           FontSize="12.5"
+                           FontWeight="SemiBold" />
+                <TextBlock Style="{StaticResource StudioHintTextStyle}"
+                           Margin="0,4,0,10"
+                           Text="{loc:Tr studio.triggers.customHotkeysHint}" />
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <controls:HotkeyRecorderBox x:Name="Recorder"
+                                                Grid.Column="0"
+                                                HotkeyText="{Binding PendingHotkeyText, Mode=TwoWay}"
+                                                RecordingChanged="OnRecorderRecordingChanged"
+                                                HotkeyRecorded="OnRecorderHotkeyRecorded" />
+                    <Button Grid.Column="1"
+                            Style="{StaticResource PrimaryCyanButtonStyle}"
+                            Content="{loc:Tr studio.triggers.addHotkey}"
+                            Padding="16,7"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Top"
+                            MinHeight="36"
+                            IsEnabled="{Binding CanAddPendingHotkey}"
+                            Click="OnAddHotkeyClick" />
+                </Grid>
+
+                <TextBlock Text="{Binding HotkeyFeedbackText}"
+                           Foreground="#FBBF24"
+                           FontSize="11.5"
+                           TextWrapping="Wrap"
+                           Margin="2,6,0,0"
+                           Visibility="{Binding HasHotkeyFeedback, Converter={StaticResource BoolToVis}}" />
+
+                <!-- Active custom hotkeys -->
+                <ItemsControl ItemsSource="{Binding CustomHotkeys}"
+                              Margin="0,12,0,0"
+                              Visibility="{Binding HasCustomHotkeys, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="#0B111C"
+                                    BorderBrush="#223047"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="10,6"
+                                    Margin="0,0,0,6">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0"
+                                            Style="{StaticResource BadgePillStyle}"
+                                            HorizontalAlignment="Left"
+                                            CornerRadius="6"
+                                            Padding="9,3">
+                                        <TextBlock Text="{Binding HotkeyText}"
+                                                   FontSize="12"
+                                                   FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                                                   Foreground="#F1F5F9" />
+                                    </Border>
+
+                                    <Border Grid.Column="1"
+                                            Style="{StaticResource SuccessBadgeStyle}"
+                                            Margin="8,0,6,0"
+                                            ToolTip="{Binding StatusTooltip}"
+                                            Visibility="{Binding IsRegistered, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding StatusText}" />
+                                    </Border>
+                                    <Border Grid.Column="1"
+                                            Style="{StaticResource WarningBadgeStyle}"
+                                            Margin="8,0,6,0"
+                                            ToolTip="{Binding StatusTooltip}"
+                                            Visibility="{Binding IsConflict, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock>
+                                            <Run Text="⚠ " />
+                                            <Run Text="{Binding StatusText, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </Border>
+
+                                    <Button Grid.Column="2"
+                                            Style="{StaticResource GhostIconButtonStyle}"
+                                            Content="×"
+                                            FontSize="15"
+                                            Padding="8,0"
+                                            ToolTip="{loc:Tr common.remove}"
+                                            Tag="{Binding HotkeyText}"
+                                            Click="OnRemoveHotkeyClick" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Border Background="#0B111C"
+                        BorderBrush="#223047"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12,10"
+                        Margin="0,12,0,0"
+                        Visibility="{Binding HasCustomHotkeys, Converter={StaticResource InverseBoolToVis}}">
+                    <TextBlock Text="{loc:Tr studio.triggers.noCustomHotkeys}"
+                               Foreground="#64748B"
+                               FontSize="11.5"
+                               HorizontalAlignment="Center" />
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- Mouse & selection -->
+        <Border Style="{StaticResource StudioCardStyle}">
+            <StackPanel>
+                <TextBlock Style="{StaticResource StudioSectionTitleStyle}" Text="{loc:Tr studio.triggers.interactionTitle}" />
+
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}">
+                    <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.triggers.mouseSideButton}" />
+                    <ComboBox ItemsSource="{Binding MouseSideButtonOptions}"
+                              DisplayMemberPath="DisplayName"
+                              SelectedValuePath="Value"
+                              SelectedValue="{Binding MouseSideButton}" />
+                </StackPanel>
+
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}">
+                    <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.triggers.selectionMode}" />
+                    <ComboBox ItemsSource="{Binding SelectionModeOptions}"
+                              DisplayMemberPath="DisplayName"
+                              SelectedValuePath="Value"
+                              SelectedValue="{Binding SelectionMode}" />
+                </StackPanel>
+
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}"
+                            Visibility="{Binding IsHoverDwellMode, Converter={StaticResource BoolToVis}}">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource StudioValueReadoutStyle}" Text="{Binding HoverDwellMs, StringFormat={}{0} ms}" />
+                        <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.triggers.hoverDwell}" />
+                    </DockPanel>
+                    <Slider Minimum="0" Maximum="2000" SmallChange="10" LargeChange="100" TickFrequency="10" IsSnapToTickEnabled="True" Value="{Binding HoverDwellMs}" />
+                </StackPanel>
+
+                <CheckBox Style="{StaticResource CyberToggleSwitchStyle}" IsChecked="{Binding DismissOnDeactivate}">
+                    <TextBlock Text="{loc:Tr studio.triggers.dismissOnDeactivate}" TextWrapping="Wrap" />
+                </CheckBox>
+            </StackPanel>
+        </Border>
+
+        <!-- Monitors & placement -->
+        <Border Style="{StaticResource StudioCardStyle}">
+            <StackPanel>
+                <TextBlock Style="{StaticResource StudioSectionTitleStyle}" Text="{loc:Tr studio.triggers.monitorsTitle}" />
+
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}">
+                    <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.triggers.monitorMode}" />
+                    <ComboBox ItemsSource="{Binding MonitorModeOptions}"
+                              DisplayMemberPath="DisplayName"
+                              SelectedValuePath="Value"
+                              SelectedValue="{Binding MonitorMode}" />
+                </StackPanel>
+
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}"
+                            Visibility="{Binding IsPinnedMonitorMode, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.triggers.pinnedMonitor}" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox Grid.Column="0"
+                                  ItemsSource="{Binding AvailableMonitors}"
+                                  DisplayMemberPath="DisplayText"
+                                  SelectedValuePath="DeviceName"
+                                  SelectedValue="{Binding PinnedMonitorDevice}" />
+                        <Button Grid.Column="1"
+                                Content="{loc:Tr common.refresh}"
+                                Padding="12,6"
+                                Margin="8,0,0,0"
+                                Click="OnRefreshMonitorsClick" />
+                    </Grid>
+                </StackPanel>
+
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}"
+                            Visibility="{Binding ShowWheelPlacement, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.triggers.placement}" />
+                    <ComboBox ItemsSource="{Binding PlacementOptions}"
+                              DisplayMemberPath="DisplayName"
+                              SelectedValuePath="Value"
+                              SelectedValue="{Binding Placement}" />
+                </StackPanel>
+
+                <CheckBox Style="{StaticResource CyberToggleSwitchStyle}" IsChecked="{Binding WarpCursorToCenter}">
+                    <TextBlock Text="{loc:Tr studio.triggers.warpCursor}" TextWrapping="Wrap" />
+                </CheckBox>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

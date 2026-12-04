@@ -1,0 +1,71 @@
+<UserControl x:Class="CyberLaunch.App.Settings.Controls.HotkeyRecorderBox"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:CyberLaunch.App.Localization"
+             Focusable="True"
+             IsTabStop="True"
+             Cursor="Hand"
+             FocusVisualStyle="{x:Null}"
+             MinHeight="36">
+    <Border x:Name="RootBorder"
+            Background="#0B111C"
+            BorderBrush="#223047"
+            BorderThickness="1.2"
+            CornerRadius="8"
+            Padding="10,7">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Path x:Name="KeyboardIcon"
+                  Grid.Column="0"
+                  Grid.Row="0"
+                  Width="18"
+                  Height="13"
+                  Margin="0,0,10,0"
+                  Stretch="Uniform"
+                  VerticalAlignment="Center"
+                  Stroke="#64748B"
+                  StrokeThickness="1.4"
+                  StrokeLineJoin="Round"
+                  Data="M 2.5,6 H 21.5 V 18 H 2.5 Z M 6,10 H 7.5 M 10,10 H 11.5 M 14,10 H 15.5 M 18,10 H 18.5 M 7,14 H 17" />
+
+            <Grid Grid.Column="1" Grid.Row="0" VerticalAlignment="Center">
+                <TextBlock x:Name="PlaceholderText"
+                           Text="{loc:Tr studio.triggers.recordPlaceholder}"
+                           Foreground="#64748B"
+                           FontSize="12"
+                           TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="PromptText"
+                           Text="{loc:Tr studio.triggers.recordingPrompt}"
+                           Foreground="#67F2FF"
+                           FontSize="12"
+                           TextTrimming="CharacterEllipsis"
+                           Visibility="Collapsed" />
+                <TextBlock x:Name="ValueText"
+                           Foreground="#F1F5F9"
+                           FontSize="12.5"
+                           FontWeight="SemiBold"
+                           FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                           TextTrimming="CharacterEllipsis"
+                           Visibility="Collapsed" />
+            </Grid>
+
+            <TextBlock x:Name="FeedbackText"
+                       Grid.Column="1"
+                       Grid.Row="1"
+                       Margin="0,4,0,0"
+                       Text="{loc:Tr studio.triggers.hotkeyInvalid}"
+                       Foreground="#FBBF24"
+                       FontSize="11"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed" />
+        </Grid>
+    </Border>
+</UserControl>

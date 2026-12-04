@@ -3,10 +3,11 @@ using System.Windows.Controls;
 
 namespace CyberLaunch.App.Settings.Views;
 
-public partial class LayoutTabView : UserControl
+public partial class LayoutSectionView : UserControl
 {
-    public LayoutTabView()
+    public LayoutSectionView()
     {
+        StudioResources.MergeInto(this);
         InitializeComponent();
     }
 

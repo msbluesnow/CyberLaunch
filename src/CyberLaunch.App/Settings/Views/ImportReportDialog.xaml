@@ -1,0 +1,120 @@
+<Window x:Class="CyberLaunch.App.Settings.Views.ImportReportDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="clr-namespace:CyberLaunch.App.Localization"
+        Title="{loc:Tr studio.import.title}"
+        Icon="pack://application:,,,/Assets/cyberlaunch.ico"
+        Width="580"
+        SizeToContent="Height"
+        MaxHeight="680"
+        MinHeight="300"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        Background="#0B101B"
+        Foreground="#F1F5F9"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Grid Margin="24,22,24,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,16">
+            <TextBlock Style="{StaticResource SectionHeaderTitleStyle}" Text="{loc:Tr studio.import.title}" />
+            <TextBlock Style="{StaticResource SectionHeaderSubtitleStyle}" Text="{loc:Tr studio.import.subtitle}" />
+        </StackPanel>
+
+        <!-- Summary -->
+        <Border Grid.Row="1" Style="{StaticResource StudioCardStyle}">
+            <ItemsControl x:Name="SummaryList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,3">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="24" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding Glyph}"
+                                       Foreground="{Binding AccentBrush}"
+                                       FontWeight="Bold"
+                                       FontSize="13" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding Text}"
+                                       Foreground="#E2E8F0"
+                                       FontSize="12.5"
+                                       TextWrapping="Wrap" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Border>
+
+        <TextBlock x:Name="IssuesHeader"
+                   Grid.Row="2"
+                   Style="{StaticResource StudioSectionTitleStyle}"
+                   Margin="2,2,0,8" />
+
+        <StackPanel Grid.Row="3">
+            <Border x:Name="NoIssuesPanel"
+                    Background="#0F2A22"
+                    BorderBrush="#059669"
+                    BorderThickness="1"
+                    CornerRadius="9"
+                    Padding="14,12"
+                    Margin="0,0,0,8">
+                <TextBlock Text="{loc:Tr studio.import.noIssues}"
+                           Foreground="#6EE7B7"
+                           FontSize="12.5"
+                           TextWrapping="Wrap" />
+            </Border>
+
+            <ScrollViewer x:Name="IssuesScroll"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          MaxHeight="300">
+                <ItemsControl x:Name="IssuesList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="#0B111C"
+                                    BorderBrush="{Binding AccentBrush}"
+                                    BorderThickness="3,1,1,1"
+                                    CornerRadius="8"
+                                    Padding="12,8"
+                                    Margin="0,0,6,6">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Title}"
+                                               Foreground="{Binding AccentBrush}"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Context}"
+                                               Foreground="#94A3B8"
+                                               FontSize="11.5"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0"
+                                               Visibility="{Binding Context, Converter={StaticResource NotEmptyToVis}}" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </StackPanel>
+
+        <Button Grid.Row="4"
+                HorizontalAlignment="Right"
+                Style="{StaticResource SolidCyanButtonStyle}"
+                Content="{loc:Tr common.ok}"
+                Padding="26,8"
+                Margin="0,16,0,0"
+                IsDefault="True"
+                IsCancel="True"
+                Click="OnOkClick" />
+    </Grid>
+</Window>

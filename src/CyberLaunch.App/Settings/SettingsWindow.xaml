@@ -3,46 +3,147 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:CyberLaunch.App.Overlay.Controls"
         xmlns:views="clr-namespace:CyberLaunch.App.Settings.Views"
-        Title="Cyber Launch — Studio"
-        Width="1180"
-        Height="760"
-        MinWidth="980"
-        MinHeight="640"
+        xmlns:loc="clr-namespace:CyberLaunch.App.Localization"
+        Title="{loc:Tr studio.windowTitle}"
+        Icon="pack://application:,,,/Assets/cyberlaunch.ico"
+        Width="1240"
+        Height="780"
+        MinWidth="1040"
+        MinHeight="660"
         WindowStartupLocation="CenterScreen"
         Background="#0B101B"
         Foreground="#F1F5F9"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
-    <Window.Resources>
-        <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="/Settings/Styles/CyberStudioStyles.xaml" />
-            </ResourceDictionary.MergedDictionaries>
-        </ResourceDictionary>
-    </Window.Resources>
-
-    <Grid Margin="18">
+    <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="430" MinWidth="360" />
-            <ColumnDefinition Width="18" />
-            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="192" />
+            <ColumnDefinition Width="*" MinWidth="360" />
+            <ColumnDefinition Width="460" MinWidth="410" />
         </Grid.ColumnDefinitions>
 
-        <!-- Left Pane: Live WYSIWYG Preview Stage -->
-        <Grid Grid.Column="0">
+        <!-- ═════════ Column 1: Navigation rail ═════════ -->
+        <Border Grid.Column="0"
+                Background="{StaticResource BgRailBrush}"
+                BorderBrush="#18223A"
+                BorderThickness="0,0,1,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Brand -->
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="20,22,12,26">
+                    <Border Width="36"
+                            Height="36"
+                            CornerRadius="10"
+                            Background="#0D1726"
+                            BorderBrush="#2600E5FF"
+                            BorderThickness="1">
+                        <Viewbox Width="24" Height="24">
+                            <Canvas Width="512" Height="512">
+                                <Path Data="{StaticResource ClMonogramC}" Fill="#00E5FF" />
+                                <Path Data="{StaticResource ClMonogramL}" Fill="#00E5FF" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+                    <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="{loc:Tr studio.brandTitle}"
+                                   Foreground="#F8FAFC"
+                                   FontSize="14"
+                                   FontWeight="SemiBold" />
+                        <TextBlock Text="{loc:Tr studio.brandSubtitle}"
+                                   Foreground="#67F2FF"
+                                   FontSize="11"
+                                   FontWeight="Medium" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Nav buttons -->
+                <StackPanel Grid.Row="1">
+                    <RadioButton Style="{StaticResource NavRailButtonStyle}"
+                                 GroupName="StudioNav"
+                                 Tag="{StaticResource NavIconWheel}"
+                                 Content="{loc:Tr studio.nav.wheel}"
+                                 IsChecked="{Binding ActiveTabIndex, Converter={StaticResource EqualsToBool}, ConverterParameter=0}" />
+                    <RadioButton Style="{StaticResource NavRailButtonStyle}"
+                                 GroupName="StudioNav"
+                                 Tag="{StaticResource NavIconLayout}"
+                                 Content="{loc:Tr studio.nav.layout}"
+                                 IsChecked="{Binding ActiveTabIndex, Converter={StaticResource EqualsToBool}, ConverterParameter=1}" />
+                    <RadioButton Style="{StaticResource NavRailButtonStyle}"
+                                 GroupName="StudioNav"
+                                 Tag="{StaticResource NavIconAppearance}"
+                                 Content="{loc:Tr studio.nav.appearance}"
+                                 IsChecked="{Binding ActiveTabIndex, Converter={StaticResource EqualsToBool}, ConverterParameter=2}" />
+                    <RadioButton Style="{StaticResource NavRailButtonStyle}"
+                                 GroupName="StudioNav"
+                                 Tag="{StaticResource NavIconTriggers}"
+                                 Content="{loc:Tr studio.nav.triggers}"
+                                 IsChecked="{Binding ActiveTabIndex, Converter={StaticResource EqualsToBool}, ConverterParameter=3}" />
+                    <RadioButton Style="{StaticResource NavRailButtonStyle}"
+                                 GroupName="StudioNav"
+                                 Tag="{StaticResource NavIconSystem}"
+                                 Content="{loc:Tr studio.nav.system}"
+                                 IsChecked="{Binding ActiveTabIndex, Converter={StaticResource EqualsToBool}, ConverterParameter=4}" />
+                </StackPanel>
+
+                <!-- Test on screen + version -->
+                <StackPanel Grid.Row="2" Margin="16,0,16,18">
+                    <Button Style="{StaticResource SolidCyanButtonStyle}"
+                            Padding="10,9"
+                            Click="OnShowPreviewOnDesktopClick">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="M 0,0 L 9,5.5 L 0,11 Z"
+                                  Fill="#041018"
+                                  Width="8"
+                                  Height="10"
+                                  Stretch="Uniform"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,8,0" />
+                            <TextBlock Text="{loc:Tr studio.testOnScreen}"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Text="{loc:Tr studio.autoSaveHint}"
+                               Foreground="#475569"
+                               FontSize="10.5"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               Margin="0,10,0,10" />
+                    <Border HorizontalAlignment="Center"
+                            Background="#0E1522"
+                            BorderBrush="#1E293B"
+                            BorderThickness="1"
+                            CornerRadius="9"
+                            Padding="9,2">
+                        <TextBlock Text="{Binding VersionBadgeText}"
+                                   Foreground="#64748B"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ═════════ Column 2: Live WYSIWYG stage ═════════ -->
+        <Grid Grid.Column="1" Margin="18,16,18,16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Breadcrumbs + Back -->
+            <!-- Breadcrumbs -->
             <Border Grid.Row="0"
-                    Background="#111827"
-                    BorderBrush="#243147"
+                    Background="#0F1624"
+                    BorderBrush="#1E2A40"
                     BorderThickness="1"
                     CornerRadius="10"
-                    Padding="12,9"
+                    Padding="10,8"
                     Margin="0,0,0,12">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -51,16 +152,17 @@
                     </Grid.ColumnDefinitions>
 
                     <Button Grid.Column="0"
-                            Content="← Назад"
-                            Padding="10,5"
-                            Margin="0,0,10,0"
+                            Content="{loc:Tr studio.backButton}"
+                            Padding="11,5"
+                            Margin="0,0,12,0"
+                            VerticalAlignment="Center"
                             IsEnabled="{Binding CanGoBack}"
                             Click="OnBackButtonClick" />
 
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="ТЕКУЩИЙ УРОВЕНЬ МЕНЮ"
+                        <TextBlock Text="{loc:Tr studio.currentLevel}"
                                    Foreground="#64748B"
-                                   FontSize="10"
+                                   FontSize="9.5"
                                    FontWeight="SemiBold" />
                         <TextBlock Text="{Binding BreadcrumbText}"
                                    Foreground="#67F2FF"
@@ -71,9 +173,9 @@
                 </Grid>
             </Border>
 
-            <!-- Preview Stage with BackdropDimOpacity preview -->
+            <!-- Stage -->
             <Border Grid.Row="1"
-                    BorderBrush="#243147"
+                    BorderBrush="#1E2A40"
                     BorderThickness="1"
                     CornerRadius="14"
                     ClipToBounds="True">
@@ -86,7 +188,7 @@
                 </Border.Background>
 
                 <Grid>
-                    <!-- Subtle decorative cyber grid lines -->
+                    <!-- Subtle grid -->
                     <Border IsHitTestVisible="False" Opacity="0.16">
                         <Border.Background>
                             <DrawingBrush TileMode="Tile" Viewport="0,0,28,28" ViewportUnits="Absolute">
@@ -107,16 +209,16 @@
                         </Border.Background>
                     </Border>
 
-                    <!-- BackdropDimOpacity live simulation layer -->
+                    <!-- Backdrop dimming simulation -->
                     <Border Background="Black"
-                            Opacity="{Binding Theme.BackdropDimOpacity}"
+                            Opacity="{Binding BackdropDimOpacity}"
                             IsHitTestVisible="False" />
 
-                    <!-- Shared WYSIWYG CyberOverlayCanvas -->
-                    <Viewbox Stretch="Uniform" Margin="20">
+                    <Viewbox Stretch="Uniform" Margin="22">
                         <controls:CyberOverlayCanvas x:Name="PreviewCanvas"
                                                      IsDesignMode="True"
                                                      AllowDrop="True"
+                                                     DisableAllAnimations="{Binding DisableAllAnimations}"
                                                      MenuNode="{Binding CurrentMenuNode}"
                                                      Breadcrumbs="{Binding Breadcrumbs}"
                                                      CanGoBack="{Binding CanGoBack}"
@@ -127,104 +229,93 @@
                                                      IconResolver="{Binding IconResolver}" />
                     </Viewbox>
 
-                    <!-- Stage overlay badges -->
                     <Border VerticalAlignment="Top"
                             HorizontalAlignment="Left"
                             Margin="12"
-                            Padding="8,4"
-                            CornerRadius="6"
+                            Padding="9,4"
+                            CornerRadius="7"
                             Background="#B80B101B"
                             BorderBrush="#2600E5FF"
                             BorderThickness="1"
                             IsHitTestVisible="False">
-                        <TextBlock Text="WYSIWYG • Drag &amp; Drop на слоты"
+                        <TextBlock Text="{loc:Tr studio.previewBadge}"
                                    FontSize="10.5"
                                    Foreground="#94A3B8" />
-                    </Border>
-
-                    <Border VerticalAlignment="Bottom"
-                            HorizontalAlignment="Right"
-                            Margin="12"
-                            Padding="8,4"
-                            CornerRadius="6"
-                            Background="#B80B101B"
-                            BorderBrush="#243147"
-                            BorderThickness="1"
-                            IsHitTestVisible="False">
-                        <TextBlock FontSize="10.5" Foreground="#94A3B8">
-                            <Run Text="Слотов: " />
-                            <Run Text="{Binding Slices.Count, Mode=OneWay}" Foreground="#67F2FF" />
-                            <Run Text="  •  Затемнение: " />
-                            <Run Text="{Binding BackdropDimPercent, Mode=OneWay, StringFormat={}{0:0}%}" Foreground="#67F2FF" />
-                        </TextBlock>
                     </Border>
                 </Grid>
             </Border>
 
-            <!-- Action Bar under Preview -->
-            <Grid Grid.Row="2" Margin="0,12,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <Button Grid.Column="0"
-                        Style="{StaticResource PrimaryCyanButtonStyle}"
-                        Content="Показать на экране"
-                        Padding="16,9"
-                        Click="OnShowPreviewOnDesktopClick" />
-
-                <Border Grid.Column="1"
-                        Margin="10,0,0,0"
-                        Padding="10,7"
-                        Background="#111827"
-                        BorderBrush="#243147"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        VerticalAlignment="Center">
-                    <TextBlock Text="{Binding StatusMessage, TargetNullValue='Готово к настройке'}"
+            <!-- Status strip -->
+            <Border Grid.Row="2"
+                    Margin="0,12,0,0"
+                    Padding="12,7"
+                    Background="#0F1624"
+                    BorderBrush="#1E2A40"
+                    BorderThickness="1"
+                    CornerRadius="9">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Ellipse Grid.Column="0"
+                             Width="7"
+                             Height="7"
+                             Fill="#34D399"
+                             VerticalAlignment="Center"
+                             Margin="0,0,9,0" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding StatusMessage}"
                                Foreground="#94A3B8"
                                FontSize="11.5"
+                               VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
-                </Border>
-            </Grid>
+                    <TextBlock Grid.Column="2"
+                               FontSize="11"
+                               Foreground="#64748B"
+                               VerticalAlignment="Center"
+                               Margin="12,0,0,0">
+                        <Run Text="{loc:Tr studio.slotsLabel}" />
+                        <Run Text="{Binding Slices.Count, Mode=OneWay}" Foreground="#67F2FF" />
+                        <Run Text="  ·  " />
+                        <Run Text="{loc:Tr studio.dimmingLabel}" />
+                        <Run Text="{Binding BackdropDimPercent, Mode=OneWay, StringFormat={}{0:0}%}" Foreground="#67F2FF" />
+                    </TextBlock>
+                </Grid>
+            </Border>
         </Grid>
 
-        <!-- Right Pane: 4-Tab Studio Inspector -->
-        <Grid Grid.Column="2">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
+        <!-- ═════════ Column 3: Contextual inspector ═════════ -->
+        <Border Grid.Column="2"
+                Background="{StaticResource BgInspectorBrush}"
+                BorderBrush="#18223A"
+                BorderThickness="1,0,0,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
-            <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                <StackPanel DockPanel.Dock="Left">
-                    <TextBlock Text="Cyber Launch Studio"
-                               FontSize="20"
-                               FontWeight="SemiBold"
-                               Foreground="#F8FAFC" />
-                    <TextBlock Text="Изменения применяются и сохраняются автоматически"
-                               FontSize="12"
-                               Foreground="#64748B" />
+                <StackPanel Grid.Row="0" Margin="24,22,24,16">
+                    <TextBlock Style="{StaticResource SectionHeaderTitleStyle}" Text="{Binding ActiveSectionTitle}" />
+                    <TextBlock Style="{StaticResource SectionHeaderSubtitleStyle}" Text="{Binding ActiveSectionSubtitle}" />
                 </StackPanel>
-            </DockPanel>
 
-            <TabControl x:Name="MainTabs"
-                        Grid.Row="1"
-                        SelectedIndex="{Binding ActiveTabIndex, Mode=TwoWay}">
-                <TabItem Header="Дольки и подменю">
-                    <views:SlicesTabView />
-                </TabItem>
-                <TabItem Header="Форма и раскладка">
-                    <views:LayoutTabView />
-                </TabItem>
-                <TabItem Header="Стиль и эффекты">
-                    <views:StyleTabView />
-                </TabItem>
-                <TabItem Header="Триггеры и система">
-                    <views:TriggersTabView />
-                </TabItem>
-            </TabControl>
-        </Grid>
+                <ScrollViewer x:Name="InspectorScroll"
+                              Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="24,0,18,8">
+                    <Grid>
+                        <views:WheelSectionView Visibility="{Binding ActiveTabIndex, Converter={StaticResource EqualsToVis}, ConverterParameter=0}" />
+                        <views:LayoutSectionView Visibility="{Binding ActiveTabIndex, Converter={StaticResource EqualsToVis}, ConverterParameter=1}" />
+                        <views:AppearanceSectionView Visibility="{Binding ActiveTabIndex, Converter={StaticResource EqualsToVis}, ConverterParameter=2}" />
+                        <views:TriggersSectionView Visibility="{Binding ActiveTabIndex, Converter={StaticResource EqualsToVis}, ConverterParameter=3}" />
+                        <views:SystemSectionView Visibility="{Binding ActiveTabIndex, Converter={StaticResource EqualsToVis}, ConverterParameter=4}" />
+                    </Grid>
+                </ScrollViewer>
+            </Grid>
+        </Border>
     </Grid>
 </Window>
