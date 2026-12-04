@@ -19,8 +19,6 @@ using CyberLaunch.Platform.Input;
 using CyberLaunch.Platform.Shell;
 using CyberLaunch.Platform.Startup;
 using Microsoft.Win32;
-using Drawing = System.Drawing;
-using DrawingImaging = System.Drawing.Imaging;
 
 namespace CyberLaunch.App;
 
@@ -30,6 +28,10 @@ public partial class App : Application
     private const int WmHotkey = 0x0312;
     private const int WmDisplayChange = 0x007E;
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(nint hProcess, nint dwMinimumWorkingSetSize, nint dwMaximumWorkingSetSize);
+
+    private readonly HashSet<OverlayWindow> _observedOverlayWindows = [];
     private Mutex? _singleInstanceMutex;
     private FileLogger? _logger;
     private ConfigStore? _configStore;
@@ -115,6 +117,7 @@ public partial class App : Application
                 _logger,
                 Dispatcher);
             _overlayManager.OpenSettingsRequested += OnOverlayOpenSettingsRequested;
+            _overlayManager.ActionInvoked += (_, _) => ScheduleIdleMemoryTrim();
 
             _messageWindow = CreateMessageWindow();
 
@@ -253,10 +256,28 @@ public partial class App : Application
         if (Dispatcher.CheckAccess())
         {
             _overlayManager.Toggle();
+            ObserveOverlayWindows();
+            if (!_overlayManager.IsVisible)
+            {
+                ScheduleIdleMemoryTrim();
+            }
         }
         else
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => _overlayManager?.Toggle());
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (_overlayManager is null)
+                {
+                    return;
+                }
+
+                _overlayManager.Toggle();
+                ObserveOverlayWindows();
+                if (!_overlayManager.IsVisible)
+                {
+                    ScheduleIdleMemoryTrim();
+                }
+            });
         }
     }
 
@@ -316,6 +337,8 @@ public partial class App : Application
             _settingsWindow.Closed -= OnSettingsWindowClosed;
             _settingsWindow = null;
         }
+
+        ScheduleIdleMemoryTrim();
     }
 
     private void ApplyAndSaveConfig(AppConfig updatedConfig)
@@ -438,6 +461,7 @@ public partial class App : Application
                 await Task.Delay(120);
             }
 
+            TrimIdleWorkingSet();
             _logger?.Info("SMOKE_CYCLES_DONE");
         }
         catch (Exception ex)
@@ -469,7 +493,14 @@ public partial class App : Application
             _overlayManager.ApplyConfig(wheelCfg);
             _overlayManager.Show();
             await Task.Delay(250);
-            CaptureWindowRegionOnScreen(_monitorService.GetMonitorAtCursor(), Path.Combine(outputDir, "overlay-radial-wheel.png"));
+            var wheelWin = Windows.OfType<OverlayWindow>().FirstOrDefault(w => w.IsVisible);
+            if (wheelWin is not null)
+            {
+                wheelWin.Canvas.HoveredSlotIndex = 0;
+                wheelWin.Canvas.RefreshVisuals();
+                await Task.Delay(80);
+                CaptureOverlayWindow(wheelWin, Path.Combine(outputDir, "overlay-radial-wheel.png"));
+            }
             _overlayManager.Hide();
             await Task.Delay(120);
 
@@ -482,7 +513,14 @@ public partial class App : Application
             _overlayManager.ApplyConfig(arcCfg);
             _overlayManager.Show();
             await Task.Delay(250);
-            CaptureWindowRegionOnScreen(_monitorService.GetMonitorAtCursor(), Path.Combine(outputDir, "overlay-edge-arc.png"));
+            var arcWin = Windows.OfType<OverlayWindow>().FirstOrDefault(w => w.IsVisible);
+            if (arcWin is not null)
+            {
+                arcWin.Canvas.HoveredSlotIndex = 2;
+                arcWin.Canvas.RefreshVisuals();
+                await Task.Delay(80);
+                CaptureOverlayWindow(arcWin, Path.Combine(outputDir, "overlay-edge-arc.png"));
+            }
             _overlayManager.Hide();
             await Task.Delay(120);
 
@@ -495,7 +533,14 @@ public partial class App : Application
             _overlayManager.ApplyConfig(barCfg);
             _overlayManager.Show();
             await Task.Delay(250);
-            CaptureWindowRegionOnScreen(_monitorService.GetMonitorAtCursor(), Path.Combine(outputDir, "overlay-edge-bar.png"));
+            var barWin = Windows.OfType<OverlayWindow>().FirstOrDefault(w => w.IsVisible);
+            if (barWin is not null)
+            {
+                barWin.Canvas.HoveredSlotIndex = 1;
+                barWin.Canvas.RefreshVisuals();
+                await Task.Delay(80);
+                CaptureOverlayWindow(barWin, Path.Combine(outputDir, "overlay-edge-bar.png"));
+            }
             _overlayManager.Hide();
             await Task.Delay(120);
 
@@ -527,13 +572,87 @@ public partial class App : Application
         }
     }
 
-    private static void CaptureWindowRegionOnScreen(MonitorInfo monitor, string filePath)
+    private void ObserveOverlayWindows()
     {
-        var bounds = monitor.WorkAreaPx;
-        using var bmp = new Drawing.Bitmap(bounds.Width, bounds.Height, DrawingImaging.PixelFormat.Format32bppArgb);
-        using var g = Drawing.Graphics.FromImage(bmp);
-        g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Drawing.Size(bounds.Width, bounds.Height));
-        bmp.Save(filePath, DrawingImaging.ImageFormat.Png);
+        foreach (var win in Windows.OfType<OverlayWindow>())
+        {
+            if (_observedOverlayWindows.Add(win))
+            {
+                win.IsVisibleChanged += OnOverlayWindowIsVisibleChanged;
+            }
+        }
+    }
+
+    private void OnOverlayWindowIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is false && _overlayManager is not null && !_overlayManager.IsVisible)
+        {
+            ScheduleIdleMemoryTrim();
+        }
+    }
+
+    private void ScheduleIdleMemoryTrim()
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+        {
+            if (!_cleanedUp && (_overlayManager is null || !_overlayManager.IsVisible) && _settingsWindow is null)
+            {
+                TrimIdleWorkingSet();
+            }
+        });
+    }
+
+    private static void TrimIdleWorkingSet()
+    {
+        try
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
+            using var current = Process.GetCurrentProcess();
+            _ = SetProcessWorkingSetSize(current.Handle, new IntPtr(-1), new IntPtr(-1));
+        }
+        catch
+        {
+            // Best-effort idle working set trim.
+        }
+    }
+
+    private static void CaptureOverlayWindow(OverlayWindow window, string filePath)
+    {
+        window.UpdateLayout();
+        var canvas = window.Canvas;
+        canvas.UpdateLayout();
+
+        var dpi = VisualTreeHelper.GetDpi(window);
+        var widthDip = Math.Max(1.0, canvas.ActualWidth > 0 ? canvas.ActualWidth : window.Width);
+        var heightDip = Math.Max(1.0, canvas.ActualHeight > 0 ? canvas.ActualHeight : window.Height);
+        var widthPx = Math.Max(1, (int)Math.Ceiling(widthDip * dpi.DpiScaleX));
+        var heightPx = Math.Max(1, (int)Math.Ceiling(heightDip * dpi.DpiScaleY));
+
+        var canvasRtb = new RenderTargetBitmap(widthPx, heightPx, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        canvasRtb.Render(canvas);
+
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(
+                new SolidColorBrush(Color.FromRgb(8, 13, 24)),
+                null,
+                new Rect(0, 0, widthDip, heightDip));
+            dc.DrawImage(canvasRtb, new Rect(0, 0, widthDip, heightDip));
+        }
+
+        var finalRtb = new RenderTargetBitmap(widthPx, heightPx, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        finalRtb.Render(dv);
+
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(finalRtb));
+        using var fs = File.Create(filePath);
+        encoder.Save(fs);
     }
 
     private static void CaptureWpfWindow(Window window, string filePath)
@@ -601,6 +720,12 @@ public partial class App : Application
             catch { }
             _settingsWindow = null;
         }
+
+        foreach (var win in _observedOverlayWindows)
+        {
+            try { win.IsVisibleChanged -= OnOverlayWindowIsVisibleChanged; } catch { }
+        }
+        _observedOverlayWindows.Clear();
 
         try { _overlayManager?.Dispose(); } catch { }
         try { _trayIconController?.Dispose(); } catch { }
