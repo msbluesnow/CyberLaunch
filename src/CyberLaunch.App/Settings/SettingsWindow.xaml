@@ -1,0 +1,230 @@
+<Window x:Class="CyberLaunch.App.Settings.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:CyberLaunch.App.Overlay.Controls"
+        xmlns:views="clr-namespace:CyberLaunch.App.Settings.Views"
+        Title="Cyber Launch — Studio"
+        Width="1180"
+        Height="760"
+        MinWidth="980"
+        MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Background="#0B101B"
+        Foreground="#F1F5F9"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/Settings/Styles/CyberStudioStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid Margin="18">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="430" MinWidth="360" />
+            <ColumnDefinition Width="18" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Pane: Live WYSIWYG Preview Stage -->
+        <Grid Grid.Column="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Breadcrumbs + Back -->
+            <Border Grid.Row="0"
+                    Background="#111827"
+                    BorderBrush="#243147"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="12,9"
+                    Margin="0,0,0,12">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button Grid.Column="0"
+                            Content="← Назад"
+                            Padding="10,5"
+                            Margin="0,0,10,0"
+                            IsEnabled="{Binding CanGoBack}"
+                            Click="OnBackButtonClick" />
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="ТЕКУЩИЙ УРОВЕНЬ МЕНЮ"
+                                   Foreground="#64748B"
+                                   FontSize="10"
+                                   FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding BreadcrumbText}"
+                                   Foreground="#67F2FF"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Preview Stage with BackdropDimOpacity preview -->
+            <Border Grid.Row="1"
+                    BorderBrush="#243147"
+                    BorderThickness="1"
+                    CornerRadius="14"
+                    ClipToBounds="True">
+                <Border.Background>
+                    <RadialGradientBrush Center="0.5,0.45" GradientOrigin="0.5,0.45" RadiusX="0.75" RadiusY="0.75">
+                        <GradientStop Color="#162238" Offset="0" />
+                        <GradientStop Color="#0B111E" Offset="0.65" />
+                        <GradientStop Color="#060911" Offset="1" />
+                    </RadialGradientBrush>
+                </Border.Background>
+
+                <Grid>
+                    <!-- Subtle decorative cyber grid lines -->
+                    <Border IsHitTestVisible="False" Opacity="0.16">
+                        <Border.Background>
+                            <DrawingBrush TileMode="Tile" Viewport="0,0,28,28" ViewportUnits="Absolute">
+                                <DrawingBrush.Drawing>
+                                    <GeometryDrawing>
+                                        <GeometryDrawing.Pen>
+                                            <Pen Brush="#334155" Thickness="0.7" />
+                                        </GeometryDrawing.Pen>
+                                        <GeometryDrawing.Geometry>
+                                            <GeometryGroup>
+                                                <LineGeometry StartPoint="0,0" EndPoint="28,0" />
+                                                <LineGeometry StartPoint="0,0" EndPoint="0,28" />
+                                            </GeometryGroup>
+                                        </GeometryDrawing.Geometry>
+                                    </GeometryDrawing>
+                                </DrawingBrush.Drawing>
+                            </DrawingBrush>
+                        </Border.Background>
+                    </Border>
+
+                    <!-- BackdropDimOpacity live simulation layer -->
+                    <Border Background="Black"
+                            Opacity="{Binding Theme.BackdropDimOpacity}"
+                            IsHitTestVisible="False" />
+
+                    <!-- Shared WYSIWYG CyberOverlayCanvas -->
+                    <Viewbox Stretch="Uniform" Margin="20">
+                        <controls:CyberOverlayCanvas x:Name="PreviewCanvas"
+                                                     IsDesignMode="True"
+                                                     AllowDrop="True"
+                                                     MenuNode="{Binding CurrentMenuNode}"
+                                                     Breadcrumbs="{Binding Breadcrumbs}"
+                                                     CanGoBack="{Binding CanGoBack}"
+                                                     LayoutConfig="{Binding Layout}"
+                                                     ThemeConfig="{Binding Theme}"
+                                                     Geometry="{Binding Geometry}"
+                                                     SelectedSlotIndex="{Binding SelectedSlotIndex, Mode=TwoWay}"
+                                                     IconResolver="{Binding IconResolver}" />
+                    </Viewbox>
+
+                    <!-- Stage overlay badges -->
+                    <Border VerticalAlignment="Top"
+                            HorizontalAlignment="Left"
+                            Margin="12"
+                            Padding="8,4"
+                            CornerRadius="6"
+                            Background="#B80B101B"
+                            BorderBrush="#2600E5FF"
+                            BorderThickness="1"
+                            IsHitTestVisible="False">
+                        <TextBlock Text="WYSIWYG • Drag &amp; Drop на слоты"
+                                   FontSize="10.5"
+                                   Foreground="#94A3B8" />
+                    </Border>
+
+                    <Border VerticalAlignment="Bottom"
+                            HorizontalAlignment="Right"
+                            Margin="12"
+                            Padding="8,4"
+                            CornerRadius="6"
+                            Background="#B80B101B"
+                            BorderBrush="#243147"
+                            BorderThickness="1"
+                            IsHitTestVisible="False">
+                        <TextBlock FontSize="10.5" Foreground="#94A3B8">
+                            <Run Text="Слотов: " />
+                            <Run Text="{Binding Slices.Count, Mode=OneWay}" Foreground="#67F2FF" />
+                            <Run Text="  •  Затемнение: " />
+                            <Run Text="{Binding BackdropDimPercent, Mode=OneWay, StringFormat={}{0:0}%}" Foreground="#67F2FF" />
+                        </TextBlock>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Action Bar under Preview -->
+            <Grid Grid.Row="2" Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Button Grid.Column="0"
+                        Style="{StaticResource PrimaryCyanButtonStyle}"
+                        Content="Показать на экране"
+                        Padding="16,9"
+                        Click="OnShowPreviewOnDesktopClick" />
+
+                <Border Grid.Column="1"
+                        Margin="10,0,0,0"
+                        Padding="10,7"
+                        Background="#111827"
+                        BorderBrush="#243147"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="{Binding StatusMessage, TargetNullValue='Готово к настройке'}"
+                               Foreground="#94A3B8"
+                               FontSize="11.5"
+                               TextTrimming="CharacterEllipsis" />
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- Right Pane: 4-Tab Studio Inspector -->
+        <Grid Grid.Column="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                <StackPanel DockPanel.Dock="Left">
+                    <TextBlock Text="Cyber Launch Studio"
+                               FontSize="20"
+                               FontWeight="SemiBold"
+                               Foreground="#F8FAFC" />
+                    <TextBlock Text="Изменения применяются и сохраняются автоматически"
+                               FontSize="12"
+                               Foreground="#64748B" />
+                </StackPanel>
+            </DockPanel>
+
+            <TabControl x:Name="MainTabs"
+                        Grid.Row="1"
+                        SelectedIndex="{Binding ActiveTabIndex, Mode=TwoWay}">
+                <TabItem Header="Дольки и подменю">
+                    <views:SlicesTabView />
+                </TabItem>
+                <TabItem Header="Форма и раскладка">
+                    <views:LayoutTabView />
+                </TabItem>
+                <TabItem Header="Стиль и эффекты">
+                    <views:StyleTabView />
+                </TabItem>
+                <TabItem Header="Триггеры и система">
+                    <views:TriggersTabView />
+                </TabItem>
+            </TabControl>
+        </Grid>
+    </Grid>
+</Window>
