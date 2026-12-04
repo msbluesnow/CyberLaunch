@@ -43,8 +43,13 @@ internal static unsafe class NativeMethods
     public const long WS_EX_NOACTIVATE = 0x08000000L;
 
     public const uint GW_OWNER = 4;
+    public const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
     public const int DWMWA_CLOAKED = 14;
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    public const uint COINIT_APARTMENTTHREADED = 0x2;
+    public const int S_OK = 0;
+    public const int S_FALSE = 1;
 
     public const uint SIGDN_NORMALDISPLAY = 0x00000000;
     public const uint SIGDN_DESKTOPABSOLUTEPARSING = 0x80028000;
@@ -369,6 +374,12 @@ internal static unsafe class NativeMethods
     [DllImport("ole32.dll")]
     public static extern void CoTaskMemFree(nint pv);
 
+    [DllImport("ole32.dll")]
+    public static extern int CoInitializeEx(nint pvReserved, uint dwCoInit);
+
+    [DllImport("ole32.dll")]
+    public static extern void CoUninitialize();
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern nint LoadImageW(nint hInst, string name, uint type, int cx, int cy, uint fuLoad);
 
@@ -423,6 +434,9 @@ internal static unsafe class NativeMethods
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(nint hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(nint hwnd, int dwAttribute, ref int pvAttribute, uint cbAttribute);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern nint OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
 
@@ -446,6 +460,13 @@ internal static unsafe class NativeMethods
         nint pbc,
         ref Guid riid,
         [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHCreateItemFromParsingName(
+        string pszPath,
+        nint pbc,
+        ref Guid riid,
+        out nint ppv);
 }
 
 [ComImport]

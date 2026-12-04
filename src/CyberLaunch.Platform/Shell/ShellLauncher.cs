@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using CyberLaunch.Core.Config;
 using CyberLaunch.Core.Diagnostics;
@@ -27,7 +28,7 @@ public sealed unsafe class ShellLauncher : IShellLauncher
     {
         if (item is null)
         {
-            return new ActionExecutionResult(false, "Slice item is null.");
+            return new ActionExecutionResult(false, "Slice item is null.", ActionFailureKind.InvalidTarget);
         }
 
         try
@@ -39,15 +40,45 @@ public sealed unsafe class ShellLauncher : IShellLauncher
                 ActionType.OpenUrl => OpenUrl(item),
                 ActionType.SystemCommand => ExecuteSystemCommand(item),
                 ActionType.SendShortcut => SendShortcut(item),
-                ActionType.Submenu => new ActionExecutionResult(false, "Submenu items are navigated in-place."),
-                ActionType.Empty => new ActionExecutionResult(false, "Empty slot has no executable action."),
-                _ => new ActionExecutionResult(false, $"Unsupported action type: {item.ActionType}")
+                ActionType.Submenu => new ActionExecutionResult(
+                    false,
+                    "Submenu items are navigated in-place.",
+                    ActionFailureKind.InvalidTarget,
+                    item.Target),
+                ActionType.Empty => new ActionExecutionResult(
+                    false,
+                    "Empty slot has no executable action.",
+                    ActionFailureKind.InvalidTarget,
+                    item.Target),
+                _ => new ActionExecutionResult(
+                    false,
+                    $"Unsupported action type: {item.ActionType}",
+                    ActionFailureKind.InvalidTarget,
+                    item.Target)
             };
+        }
+        catch (Win32Exception ex)
+        {
+            var failureKind = ex.NativeErrorCode switch
+            {
+                2 or 3 or 1155 => ActionFailureKind.TargetNotFound,
+                5 or 1223 => ActionFailureKind.AccessDenied,
+                _ => ActionFailureKind.ExecutionError
+            };
+
+            var target = string.IsNullOrWhiteSpace(item.Target)
+                ? item.ActionType.ToString()
+                : Environment.ExpandEnvironmentVariables(item.Target.Trim()).Trim('"');
+
+            _logger?.Error(
+                $"Win32 error ({ex.NativeErrorCode}) executing slice '{item.Label}' ({item.ActionType}) for '{target}'.",
+                ex);
+            return new ActionExecutionResult(false, ex.Message, failureKind, target);
         }
         catch (Exception ex)
         {
             _logger?.Error($"Failed to execute slice '{item.Label}' ({item.ActionType}).", ex);
-            return new ActionExecutionResult(false, ex.Message);
+            return new ActionExecutionResult(false, ex.Message, ActionFailureKind.ExecutionError, item.Target);
         }
     }
 
@@ -55,10 +86,32 @@ public sealed unsafe class ShellLauncher : IShellLauncher
     {
         if (string.IsNullOrWhiteSpace(item.Target))
         {
-            return new ActionExecutionResult(false, "Application target is empty.");
+            return new ActionExecutionResult(
+                false,
+                "Application target is empty.",
+                ActionFailureKind.InvalidTarget,
+                item.Target);
         }
 
         var (resolvedTarget, defaultArgs) = ShellTargetResolver.ResolveAppTarget(item.Target, _browserDetector);
+        if (!resolvedTarget.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) &&
+            !resolvedTarget.Equals("AUTO_DEFAULT_BROWSER", StringComparison.OrdinalIgnoreCase))
+        {
+            var existsOnDisk = File.Exists(resolvedTarget) ||
+                               ShellTargetResolver.ResolveExecutableOnSystem(resolvedTarget) is not null ||
+                               Directory.Exists(resolvedTarget);
+
+            if (!existsOnDisk && Path.IsPathRooted(resolvedTarget))
+            {
+                _logger?.Warn($"Launch target not found: {resolvedTarget}");
+                return new ActionExecutionResult(
+                    false,
+                    $"Target not found: {resolvedTarget}",
+                    ActionFailureKind.TargetNotFound,
+                    resolvedTarget);
+            }
+        }
+
         var args = !string.IsNullOrWhiteSpace(item.Arguments)
             ? Environment.ExpandEnvironmentVariables(item.Arguments)
             : defaultArgs ?? string.Empty;
@@ -120,7 +173,11 @@ public sealed unsafe class ShellLauncher : IShellLauncher
 
         if (!Directory.Exists(raw))
         {
-            return new ActionExecutionResult(false, $"Folder not found: {raw}");
+            return new ActionExecutionResult(
+                false,
+                $"Folder not found: {raw}",
+                ActionFailureKind.TargetNotFound,
+                raw);
         }
 
         using var proc = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{raw}\"") { UseShellExecute = true });
@@ -131,7 +188,11 @@ public sealed unsafe class ShellLauncher : IShellLauncher
     {
         if (string.IsNullOrWhiteSpace(item.Target))
         {
-            return new ActionExecutionResult(false, "URL target is empty.");
+            return new ActionExecutionResult(
+                false,
+                "URL target is empty.",
+                ActionFailureKind.InvalidTarget,
+                item.Target);
         }
 
         var url = item.Target.Trim();
@@ -141,9 +202,14 @@ public sealed unsafe class ShellLauncher : IShellLauncher
             url = $"https://{url}";
         }
 
-        if (!Uri.TryCreate(url, UriKind.Absolute, out _))
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme is "http" or "https" && string.IsNullOrWhiteSpace(uri.Host)))
         {
-            return new ActionExecutionResult(false, $"Invalid URL: {item.Target}");
+            return new ActionExecutionResult(
+                false,
+                $"Invalid URL: {item.Target}",
+                ActionFailureKind.InvalidTarget,
+                item.Target);
         }
 
         using var proc = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
@@ -152,9 +218,14 @@ public sealed unsafe class ShellLauncher : IShellLauncher
 
     private ActionExecutionResult ExecuteSystemCommand(SliceItem item)
     {
-        if (!Enum.TryParse<SystemCommandKind>(item.Target?.Trim(), ignoreCase: true, out var command))
+        if (!Enum.TryParse<SystemCommandKind>(item.Target?.Trim(), ignoreCase: true, out var command) ||
+            !Enum.IsDefined(command))
         {
-            return new ActionExecutionResult(false, $"Unknown system command: '{item.Target}'.");
+            return new ActionExecutionResult(
+                false,
+                $"Unknown system command: '{item.Target}'.",
+                ActionFailureKind.InvalidTarget,
+                item.Target);
         }
 
         return _systemCommandExecutor.Execute(command);
@@ -164,7 +235,11 @@ public sealed unsafe class ShellLauncher : IShellLauncher
     {
         if (!HotkeyParser.TryParse(item.Target, out var descriptor))
         {
-            return new ActionExecutionResult(false, $"Invalid shortcut: '{item.Target}'.");
+            return new ActionExecutionResult(
+                false,
+                $"Invalid shortcut: '{item.Target}'.",
+                ActionFailureKind.InvalidTarget,
+                item.Target);
         }
 
         const ushort vkShift = 0x10;
@@ -196,7 +271,11 @@ public sealed unsafe class ShellLauncher : IShellLauncher
         var sent = NativeMethods.SendInput((uint)total, inputs, sizeof(NativeMethods.INPUT));
         return sent == total
             ? new ActionExecutionResult(true, null)
-            : new ActionExecutionResult(false, "SendInput did not inject all key events.");
+            : new ActionExecutionResult(
+                false,
+                "SendInput did not inject all key events.",
+                ActionFailureKind.ExecutionError,
+                item.Target);
     }
 
     private static NativeMethods.INPUT CreateKeyInput(ushort vk, bool extended, bool keyUp)
