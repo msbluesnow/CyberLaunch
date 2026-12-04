@@ -1,0 +1,211 @@
+using System.Diagnostics;
+using CyberLaunch.Core.Config;
+using CyberLaunch.Core.Diagnostics;
+using CyberLaunch.Core.Input;
+using CyberLaunch.Core.Platform;
+using CyberLaunch.Platform.Native;
+
+namespace CyberLaunch.Platform.Shell;
+
+public sealed unsafe class ShellLauncher : IShellLauncher
+{
+    private readonly IBrowserDetector _browserDetector;
+    private readonly ISystemCommandExecutor _systemCommandExecutor;
+    private readonly ILogger? _logger;
+
+    public ShellLauncher(
+        IBrowserDetector? browserDetector = null,
+        ISystemCommandExecutor? systemCommandExecutor = null,
+        ILogger? logger = null)
+    {
+        _logger = logger;
+        _browserDetector = browserDetector ?? new BrowserDetector(logger);
+        _systemCommandExecutor = systemCommandExecutor ?? new SystemCommandExecutor(logger);
+    }
+
+    public ActionExecutionResult Execute(SliceItem item)
+    {
+        if (item is null)
+        {
+            return new ActionExecutionResult(false, "Slice item is null.");
+        }
+
+        try
+        {
+            return item.ActionType switch
+            {
+                ActionType.LaunchApp => LaunchApp(item),
+                ActionType.OpenFolder => OpenFolder(item),
+                ActionType.OpenUrl => OpenUrl(item),
+                ActionType.SystemCommand => ExecuteSystemCommand(item),
+                ActionType.SendShortcut => SendShortcut(item),
+                ActionType.Submenu => new ActionExecutionResult(false, "Submenu items are navigated in-place."),
+                ActionType.Empty => new ActionExecutionResult(false, "Empty slot has no executable action."),
+                _ => new ActionExecutionResult(false, $"Unsupported action type: {item.ActionType}")
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error($"Failed to execute slice '{item.Label}' ({item.ActionType}).", ex);
+            return new ActionExecutionResult(false, ex.Message);
+        }
+    }
+
+    private ActionExecutionResult LaunchApp(SliceItem item)
+    {
+        if (string.IsNullOrWhiteSpace(item.Target))
+        {
+            return new ActionExecutionResult(false, "Application target is empty.");
+        }
+
+        var (resolvedTarget, defaultArgs) = ShellTargetResolver.ResolveAppTarget(item.Target, _browserDetector);
+        var args = !string.IsNullOrWhiteSpace(item.Arguments)
+            ? Environment.ExpandEnvironmentVariables(item.Arguments)
+            : defaultArgs ?? string.Empty;
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = resolvedTarget,
+            Arguments = args,
+            UseShellExecute = true
+        };
+
+        if (!string.IsNullOrWhiteSpace(item.WorkingDirectory))
+        {
+            var expandedDir = Environment.ExpandEnvironmentVariables(item.WorkingDirectory.Trim());
+            if (Directory.Exists(expandedDir))
+            {
+                psi.WorkingDirectory = expandedDir;
+            }
+        }
+        else if (!resolvedTarget.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) &&
+                 !resolvedTarget.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) &&
+                 Path.IsPathRooted(resolvedTarget))
+        {
+            var dir = Path.GetDirectoryName(resolvedTarget);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            {
+                psi.WorkingDirectory = dir;
+            }
+        }
+
+        using var process = Process.Start(psi);
+        return new ActionExecutionResult(true, null);
+    }
+
+    private static ActionExecutionResult OpenFolder(SliceItem item)
+    {
+        var raw = string.IsNullOrWhiteSpace(item.Target)
+            ? "shell:MyComputerFolder"
+            : Environment.ExpandEnvironmentVariables(item.Target.Trim()).Trim('"');
+
+        if (raw.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+        {
+            using var shellProc = Process.Start(new ProcessStartInfo("explorer.exe", raw) { UseShellExecute = true });
+            return new ActionExecutionResult(true, null);
+        }
+
+        if (!Directory.Exists(raw))
+        {
+            return new ActionExecutionResult(false, $"Folder not found: {raw}");
+        }
+
+        using var proc = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{raw}\"") { UseShellExecute = true });
+        return new ActionExecutionResult(true, null);
+    }
+
+    private static ActionExecutionResult OpenUrl(SliceItem item)
+    {
+        if (string.IsNullOrWhiteSpace(item.Target))
+        {
+            return new ActionExecutionResult(false, "URL target is empty.");
+        }
+
+        var url = item.Target.Trim();
+        if (!url.Contains("://", StringComparison.Ordinal) &&
+            !url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+        {
+            url = $"https://{url}";
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out _))
+        {
+            return new ActionExecutionResult(false, $"Invalid URL: {item.Target}");
+        }
+
+        using var proc = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        return new ActionExecutionResult(true, null);
+    }
+
+    private ActionExecutionResult ExecuteSystemCommand(SliceItem item)
+    {
+        if (!Enum.TryParse<SystemCommandKind>(item.Target?.Trim(), ignoreCase: true, out var command))
+        {
+            return new ActionExecutionResult(false, $"Unknown system command: '{item.Target}'.");
+        }
+
+        return _systemCommandExecutor.Execute(command);
+    }
+
+    private static ActionExecutionResult SendShortcut(SliceItem item)
+    {
+        if (!HotkeyParser.TryParse(item.Target, out var descriptor))
+        {
+            return new ActionExecutionResult(false, $"Invalid shortcut: '{item.Target}'.");
+        }
+
+        const ushort vkShift = 0x10;
+        const ushort vkControl = 0x11;
+        const ushort vkMenu = 0x12;
+        const ushort vkLWin = 0x5B;
+
+        var keys = new List<(ushort Vk, bool Extended)>(5);
+        if (descriptor.Ctrl) keys.Add((vkControl, false));
+        if (descriptor.Alt) keys.Add((vkMenu, false));
+        if (descriptor.Shift) keys.Add((vkShift, false));
+        if (descriptor.Win) keys.Add((vkLWin, true));
+        keys.Add(((ushort)descriptor.VirtualKey, false));
+
+        var total = keys.Count * 2;
+        var inputs = stackalloc NativeMethods.INPUT[total];
+
+        for (var i = 0; i < keys.Count; i++)
+        {
+            inputs[i] = CreateKeyInput(keys[i].Vk, keys[i].Extended, keyUp: false);
+        }
+
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var reverse = keys[keys.Count - 1 - i];
+            inputs[keys.Count + i] = CreateKeyInput(reverse.Vk, reverse.Extended, keyUp: true);
+        }
+
+        var sent = NativeMethods.SendInput((uint)total, inputs, sizeof(NativeMethods.INPUT));
+        return sent == total
+            ? new ActionExecutionResult(true, null)
+            : new ActionExecutionResult(false, "SendInput did not inject all key events.");
+    }
+
+    private static NativeMethods.INPUT CreateKeyInput(ushort vk, bool extended, bool keyUp)
+    {
+        uint flags = 0;
+        if (extended) flags |= NativeMethods.KEYEVENTF_EXTENDEDKEY;
+        if (keyUp) flags |= NativeMethods.KEYEVENTF_KEYUP;
+
+        return new NativeMethods.INPUT
+        {
+            type = NativeMethods.INPUT_KEYBOARD,
+            u = new NativeMethods.INPUTUNION
+            {
+                ki = new NativeMethods.KEYBDINPUT
+                {
+                    wVk = vk,
+                    wScan = 0,
+                    dwFlags = flags,
+                    time = 0,
+                    dwExtraInfo = 0
+                }
+            }
+        };
+    }
+}
