@@ -245,6 +245,8 @@
                                           IsHitTestVisible="False"
                                           Content="{TemplateBinding SelectionBoxItem}"
                                           ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                          ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                          ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"
                                           Margin="10,6,28,6"
                                           VerticalAlignment="Center"
                                           HorizontalAlignment="Left" />
@@ -252,6 +254,8 @@
                         <TextBox x:Name="PART_EditableTextBox"
                                  Visibility="Hidden"
                                  IsReadOnly="{TemplateBinding IsReadOnly}"
+                                 Foreground="{StaticResource TextPrimaryBrush}"
+                                 CaretBrush="{StaticResource AccentCyanBrush}"
                                  Background="Transparent"
                                  BorderThickness="0"
                                  Margin="8,4,28,4"

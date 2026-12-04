@@ -13,9 +13,15 @@ using Microsoft.Win32;
 
 namespace CyberLaunch.App.Settings;
 
-public sealed record EnumOption<T>(T Value, string DisplayName) where T : struct, Enum;
+public sealed record EnumOption<T>(T Value, string DisplayName) where T : struct, Enum
+{
+    public override string ToString() => DisplayName;
+}
 
-public sealed record MonitorOption(string? DeviceName, string DisplayText);
+public sealed record MonitorOption(string? DeviceName, string DisplayText)
+{
+    public override string ToString() => DisplayText;
+}
 
 public sealed class SliceSlotItemViewModel : INotifyPropertyChanged
 {
