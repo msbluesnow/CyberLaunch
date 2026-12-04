@@ -1,0 +1,104 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <Package Name="Cyber Launch"
+           Manufacturer="Cyber Launch"
+           Version="$(var.AppVersion)"
+           UpgradeCode="A7C3E41F-6B28-4D90-9E15-2F8C1D4B7A36"
+           Scope="perUser"
+           Compressed="yes">
+
+    <SummaryInformation Description="Cyber Launch Installer"
+                        Manufacturer="Cyber Launch" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Add/Remove Programs metadata -->
+    <Icon Id="CyberLaunchIcon.ico" SourceFile="..\..\src\CyberLaunch.App\Assets\cyberlaunch.ico" />
+    <Property Id="ARPPRODUCTICON" Value="CyberLaunchIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/cyberlaunch/cyberlaunch" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/cyberlaunch/cyberlaunch/issues" />
+    <Property Id="ARPCOMMENTS" Value="Lightweight radial pie-menu launcher for Windows 11" />
+
+    <!-- Gracefully close running CyberLaunch instance on upgrade/uninstall -->
+    <util:CloseApplication Id="CloseCyberLaunch"
+                           Target="CyberLaunch.App.exe"
+                           CloseMessage="yes"
+                           EndSessionMessage="yes"
+                           RebootPrompt="no" />
+
+    <!-- Clean up HKCU Run auto-start value on full uninstall (preserve on in-place upgrade) -->
+    <SetProperty Id="RemoveAutoStartRunValue"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v CyberLaunch /f"
+                 Before="RemoveAutoStartRunValue"
+                 Sequence="execute" />
+    <CustomAction Id="RemoveAutoStartRunValue"
+                  BinaryRef="Wix4UtilCA_X64"
+                  DllEntry="WixQuietExec64"
+                  Execute="deferred"
+                  Return="ignore"
+                  Impersonate="yes" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveAutoStartRunValue"
+              Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <!-- Custom WiX UI branding & license -->
+    <WixVariable Id="WixUIBannerBmp" Value="Assets\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="Assets\dialog.bmp" />
+    <WixVariable Id="WixUILicenseRtf" Value="Assets\License.rtf" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+    <!-- Per-user directory layout -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="LocalProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="CyberLaunch" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Cyber Launch" />
+    </StandardDirectory>
+
+    <Feature Id="MainApplication" Title="Cyber Launch" Level="1">
+      <ComponentGroupRef Id="PublishedFiles" />
+      <ComponentRef Id="StartMenuShortcutComponent" />
+      <ComponentRef Id="InstallerCleanupComponent" />
+    </Feature>
+
+  </Package>
+
+  <Fragment>
+    <Component Id="StartMenuShortcutComponent" Directory="ApplicationProgramsFolder" Guid="8E51B7A2-4C19-4E3D-9B2A-6F0C2A8D5E14">
+      <Shortcut Id="CyberLaunchStartMenuShortcut"
+                Name="Cyber Launch"
+                Description="Lightweight radial pie-menu launcher for Windows 11"
+                Target="[INSTALLFOLDER]CyberLaunch.App.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="CyberLaunchIcon.ico" />
+      <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+      <RegistryValue Root="HKCU"
+                     Key="Software\CyberLaunch\Installer"
+                     Name="StartMenuShortcut"
+                     Type="integer"
+                     Value="1"
+                     KeyPath="yes" />
+    </Component>
+
+    <Component Id="InstallerCleanupComponent" Directory="INSTALLFOLDER" Guid="3D94C1E8-7A62-4F05-B83E-1C5A9E2F4D70">
+      <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+      <RemoveFolder Id="RemoveLocalProgramsFolder" Directory="LocalProgramsFolder" On="uninstall" />
+      <RegistryValue Root="HKCU"
+                     Key="Software\CyberLaunch\Installer"
+                     Name="Installed"
+                     Type="integer"
+                     Value="1"
+                     KeyPath="yes" />
+    </Component>
+  </Fragment>
+
+</Wix>

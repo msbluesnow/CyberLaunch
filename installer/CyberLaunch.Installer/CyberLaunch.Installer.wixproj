@@ -1,0 +1,232 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <OutputName>CyberLaunch</OutputName>
+    <AppVersion Condition="'$(AppVersion)' == ''">1.0.0</AppVersion>
+    <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildThisFileDirectory)..\..\publish\win-x64</PublishDir>
+    <DefineConstants>$(DefineConstants);AppVersion=$(AppVersion);PublishDir=$(PublishDir)</DefineConstants>
+    <!-- ICE91 is a standard informational warning for per-user packages installing into LocalAppDataFolder. -->
+    <SuppressIces>ICE91</SuppressIces>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+  <UsingTask TaskName="GeneratePerUserHarvestWxs"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <PublishDirectory ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Xml" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var rootPath = Path.GetFullPath(PublishDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!Directory.Exists(rootPath))
+        {
+            Log.LogError("PublishDir does not exist: '{0}'. Run 'dotnet publish' first or pass -p:PublishDir=<path>.", rootPath);
+            return false;
+        }
+
+        var files = Directory.GetFiles(rootPath, "*", SearchOption.AllDirectories)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (files.Count == 0)
+        {
+            Log.LogError("PublishDir '{0}' contains no files to package.", rootPath);
+            return false;
+        }
+
+        string MakeId(string prefix, string key)
+        {
+            using (var sha = SHA256.Create())
+            {
+                var hash = sha.ComputeHash(Encoding.UTF8.GetBytes(key.ToLowerInvariant()));
+                var sb = new StringBuilder(prefix.Length + 24);
+                sb.Append(prefix);
+                for (int i = 0; i < 12; i++)
+                {
+                    sb.Append(hash[i].ToString("x2"));
+                }
+                return sb.ToString();
+            }
+        }
+
+        string MakeDeterministicGuid(string key)
+        {
+            using (var sha = SHA256.Create())
+            {
+                var hash = sha.ComputeHash(Encoding.UTF8.GetBytes("CyberLaunch.Installer.Component:" + key.ToLowerInvariant()));
+                var guidBytes = new byte[16];
+                Array.Copy(hash, 0, guidBytes, 0, 16);
+                // Set RFC 4122 version 5 / variant bits
+                guidBytes[6] = (byte)((guidBytes[6] & 0x0F) | 0x50);
+                guidBytes[8] = (byte)((guidBytes[8] & 0x3F) | 0x80);
+                return new Guid(guidBytes).ToString("D").ToUpperInvariant();
+            }
+        }
+
+        // Collect all unique relative subdirectories
+        var dirIdMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        dirIdMap[""] = "INSTALLFOLDER";
+
+        var relDirs = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
+        {
+            var relFile = file.Substring(rootPath.Length + 1);
+            var relDir = Path.GetDirectoryName(relFile) ?? "";
+            while (!string.IsNullOrEmpty(relDir))
+            {
+                relDirs.Add(relDir);
+                relDir = Path.GetDirectoryName(relDir) ?? "";
+            }
+        }
+
+        foreach (var relDir in relDirs)
+        {
+            dirIdMap[relDir] = MakeId("Dir_", relDir);
+        }
+
+        var outputDir = Path.GetDirectoryName(Path.GetFullPath(OutputFile));
+        if (!string.IsNullOrEmpty(outputDir))
+        {
+            Directory.CreateDirectory(outputDir);
+        }
+
+        const string wixNs = "http://wixtoolset.org/schemas/v4/wxs";
+        var settings = new XmlWriterSettings
+        {
+            Indent = true,
+            Encoding = new UTF8Encoding(false)
+        };
+
+        using (var writer = XmlWriter.Create(OutputFile, settings))
+        {
+            writer.WriteStartDocument();
+            writer.WriteStartElement("Wix", wixNs);
+
+            // Fragment 1: Directory tree under INSTALLFOLDER
+            writer.WriteStartElement("Fragment", wixNs);
+            writer.WriteStartElement("DirectoryRef", wixNs);
+            writer.WriteAttributeString("Id", "INSTALLFOLDER");
+
+            Action<string> writeSubDirs = null;
+            writeSubDirs = (parentRel) =>
+            {
+                var children = relDirs
+                    .Where(d => string.Equals(Path.GetDirectoryName(d) ?? "", parentRel, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(d => d, StringComparer.OrdinalIgnoreCase);
+
+                foreach (var childRel in children)
+                {
+                    writer.WriteStartElement("Directory", wixNs);
+                    writer.WriteAttributeString("Id", dirIdMap[childRel]);
+                    writer.WriteAttributeString("Name", Path.GetFileName(childRel));
+                    writeSubDirs(childRel);
+                    writer.WriteEndElement();
+                }
+            };
+            writeSubDirs("");
+
+            writer.WriteEndElement(); // DirectoryRef
+            writer.WriteEndElement(); // Fragment
+
+            // Fragment 2: Per-user ICE38/ICE64-compliant ComponentGroup
+            writer.WriteStartElement("Fragment", wixNs);
+            writer.WriteStartElement("ComponentGroup", wixNs);
+            writer.WriteAttributeString("Id", "PublishedFiles");
+
+            // Directory cleanup component for all harvested subdirectories (ICE64)
+            if (relDirs.Count > 0)
+            {
+                writer.WriteStartElement("Component", wixNs);
+                writer.WriteAttributeString("Id", "HarvestedDirectoriesCleanup");
+                writer.WriteAttributeString("Directory", "INSTALLFOLDER");
+                writer.WriteAttributeString("Guid", "91A4E5D2-3F8C-4B61-A2D7-5E90C8F41B23");
+
+                foreach (var relDir in relDirs.OrderByDescending(d => d.Length))
+                {
+                    var dirId = dirIdMap[relDir];
+                    writer.WriteStartElement("RemoveFolder", wixNs);
+                    writer.WriteAttributeString("Id", "Rem_" + dirId);
+                    writer.WriteAttributeString("Directory", dirId);
+                    writer.WriteAttributeString("On", "uninstall");
+                    writer.WriteEndElement();
+                }
+
+                writer.WriteStartElement("RegistryValue", wixNs);
+                writer.WriteAttributeString("Root", "HKCU");
+                writer.WriteAttributeString("Key", @"Software\CyberLaunch\Installer");
+                writer.WriteAttributeString("Name", "HarvestedDirectories");
+                writer.WriteAttributeString("Type", "integer");
+                writer.WriteAttributeString("Value", "1");
+                writer.WriteAttributeString("KeyPath", "yes");
+                writer.WriteEndElement();
+
+                writer.WriteEndElement(); // Component
+            }
+
+            // One component per file with HKCU RegistryValue KeyPath (ICE38)
+            foreach (var file in files)
+            {
+                var relFile = file.Substring(rootPath.Length + 1);
+                var relDir = Path.GetDirectoryName(relFile) ?? "";
+                var dirId = dirIdMap[relDir];
+                var compId = MakeId("Cmp_", relFile);
+                var fileId = MakeId("Fil_", relFile);
+                var compGuid = MakeDeterministicGuid(relFile);
+
+                writer.WriteStartElement("Component", wixNs);
+                writer.WriteAttributeString("Id", compId);
+                writer.WriteAttributeString("Directory", dirId);
+                writer.WriteAttributeString("Guid", compGuid);
+
+                writer.WriteStartElement("File", wixNs);
+                writer.WriteAttributeString("Id", fileId);
+                writer.WriteAttributeString("Source", file);
+                writer.WriteEndElement();
+
+                writer.WriteStartElement("RegistryValue", wixNs);
+                writer.WriteAttributeString("Root", "HKCU");
+                writer.WriteAttributeString("Key", @"Software\CyberLaunch\Installer\Files");
+                writer.WriteAttributeString("Name", fileId);
+                writer.WriteAttributeString("Type", "integer");
+                writer.WriteAttributeString("Value", "1");
+                writer.WriteAttributeString("KeyPath", "yes");
+                writer.WriteEndElement();
+
+                writer.WriteEndElement(); // Component
+            }
+
+            writer.WriteEndElement(); // ComponentGroup
+            writer.WriteEndElement(); // Fragment
+            writer.WriteEndElement(); // Wix
+            writer.WriteEndDocument();
+        }
+
+        Log.LogMessage(MessageImportance.Normal, "Harvested {0} files across {1} subdirectories from '{2}'.", files.Count, relDirs.Count, rootPath);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="GeneratePublishedFilesWxs" BeforeTargets="BeforeCompile">
+    <PropertyGroup>
+      <_GeneratedFilesWxs>$(IntermediateOutputPath)PublishedFiles.g.wxs</_GeneratedFilesWxs>
+    </PropertyGroup>
+    <GeneratePerUserHarvestWxs PublishDirectory="$(PublishDir)" OutputFile="$(_GeneratedFilesWxs)" />
+    <ItemGroup>
+      <Compile Include="$(_GeneratedFilesWxs)" />
+    </ItemGroup>
+  </Target>
+</Project>
