@@ -35,6 +35,27 @@ public sealed record DetectedBrowserInfo(string Name, string ExecutablePath, str
 
 public sealed record ActionExecutionResult(bool Success, string? ErrorMessage);
 
+public enum TaskbarAppSource
+{
+    Running,
+    Pinned
+}
+
+public sealed record DiscoveredTaskbarApp(
+    string DisplayName,
+    string Target,
+    string Arguments,
+    string WorkingDirectory,
+    ActionType ActionType,
+    TaskbarAppSource Source,
+    string? Subtitle = null,
+    string? IconTarget = null);
+
+public interface ITaskbarAppsDiscoveryService
+{
+    IReadOnlyList<DiscoveredTaskbarApp> GetTaskbarApps();
+}
+
 public interface IWinKeyHookService : IDisposable
 {
     bool IsEnabled { get; set; }

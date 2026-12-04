@@ -45,6 +45,7 @@ public partial class App : Application
     private ISystemCommandExecutor? _systemCommandExecutor;
     private IShellLauncher? _shellLauncher;
     private IIconExtractor? _iconExtractor;
+    private ITaskbarAppsDiscoveryService? _taskbarAppsDiscovery;
     private IAutoStartService? _autoStartService;
     private IParametricLayoutEngine? _layoutEngine;
     private IWinKeyHookService? _winKeyHookService;
@@ -129,6 +130,7 @@ public partial class App : Application
             _systemCommandExecutor = new SystemCommandExecutor(_logger);
             _shellLauncher = new ShellLauncher(_browserDetector, _systemCommandExecutor, _logger);
             _iconExtractor = new IconExtractor(_browserDetector, _logger);
+            _taskbarAppsDiscovery = new TaskbarAppsDiscoveryService(_logger);
             _autoStartService = new AutoStartService(_logger);
             _layoutEngine = new ParametricLayoutEngine();
 
@@ -379,7 +381,8 @@ public partial class App : Application
             _overlayManager.IconResolver,
             onConfigChanged: ApplyAndSaveConfig,
             onShowPreviewOnDesktop: () => Dispatcher.BeginInvoke(() => _overlayManager?.Show()),
-            onConfigReloaded: null);
+            onConfigReloaded: null,
+            taskbarAppsDiscovery: _taskbarAppsDiscovery);
 
         if (slotIndex >= 0 || (menuPath is not null && menuPath.Count > 0))
         {
@@ -612,7 +615,8 @@ public partial class App : Application
                 _layoutEngine,
                 _monitorService,
                 _configStore,
-                _overlayManager.IconResolver);
+                _overlayManager.IconResolver,
+                taskbarAppsDiscovery: _taskbarAppsDiscovery);
             var settingsWin = new SettingsWindow(vm);
             settingsWin.Show();
 

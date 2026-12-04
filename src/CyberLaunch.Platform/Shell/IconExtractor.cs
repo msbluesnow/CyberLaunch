@@ -9,6 +9,7 @@ public sealed unsafe class IconExtractor : IIconExtractor
 {
     private const int CsidlDrives = 0x0011;
     private static readonly Guid IImageListGuid = new("46EB5926-582E-4017-9FDF-E8998DAA0950");
+    private static readonly Guid IShellItemImageFactoryGuid = new("BCC18B79-BA16-442F-80C4-8A59C30C463B");
 
     private readonly IBrowserDetector _browserDetector;
     private readonly ILogger? _logger;
@@ -33,6 +34,15 @@ public sealed unsafe class IconExtractor : IIconExtractor
             if (string.IsNullOrWhiteSpace(resolved))
             {
                 return null;
+            }
+
+            if (resolved.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+            {
+                var shellBitmap = TryExtractShellItemBitmap(resolved, sizePx);
+                if (shellBitmap is not null)
+                {
+                    return shellBitmap;
+                }
             }
 
             if (resolved.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) && File.Exists(resolved))
@@ -196,6 +206,104 @@ public sealed unsafe class IconExtractor : IIconExtractor
             if (Marshal.IsComObject(imageList))
             {
                 Marshal.ReleaseComObject(imageList);
+            }
+        }
+    }
+
+    private static IconBitmapData? TryExtractShellItemBitmap(string parsingName, int sizePx)
+    {
+        IShellItemImageFactory? factory = null;
+        var hBitmap = nint.Zero;
+        var hdc = nint.Zero;
+
+        try
+        {
+            var iid = IShellItemImageFactoryGuid;
+            var hr = NativeMethods.SHCreateItemFromParsingName(parsingName, nint.Zero, ref iid, out factory);
+            if (hr != 0 || factory is null)
+            {
+                return null;
+            }
+
+            var dim = Math.Clamp(sizePx, 16, 128);
+            var size = new NativeMethods.SIZE { cx = dim, cy = dim };
+            hr = factory.GetImage(size, NativeMethods.SIIGBF_RESIZETOFIT | NativeMethods.SIIGBF_ICONONLY, out hBitmap);
+            if (hr != 0 || hBitmap == nint.Zero)
+            {
+                hr = factory.GetImage(size, NativeMethods.SIIGBF_RESIZETOFIT | NativeMethods.SIIGBF_BIGGERSIZEOK, out hBitmap);
+            }
+
+            if (hr != 0 || hBitmap == nint.Zero)
+            {
+                return null;
+            }
+
+            NativeMethods.BITMAP bmp = default;
+            if (NativeMethods.GetObjectW(hBitmap, sizeof(NativeMethods.BITMAP), &bmp) == 0)
+            {
+                return null;
+            }
+
+            var width = bmp.bmWidth;
+            var height = Math.Abs(bmp.bmHeight);
+            if (width <= 0 || height <= 0)
+            {
+                return null;
+            }
+
+            hdc = NativeMethods.GetDC(nint.Zero);
+            if (hdc == nint.Zero)
+            {
+                return null;
+            }
+
+            var stride = width * 4;
+            var bgra = new byte[stride * height];
+            var bmi = CreateTopDown32BppInfo(width, height);
+            if (NativeMethods.GetDIBits(hdc, hBitmap, 0, (uint)height, bgra, ref bmi, NativeMethods.DIB_RGB_COLORS) == 0)
+            {
+                return null;
+            }
+
+            var hasAlpha = false;
+            for (var i = 3; i < bgra.Length; i += 4)
+            {
+                if (bgra[i] != 0)
+                {
+                    hasAlpha = true;
+                    break;
+                }
+            }
+
+            if (!hasAlpha)
+            {
+                for (var i = 3; i < bgra.Length; i += 4)
+                {
+                    bgra[i] = 255;
+                }
+            }
+
+            return new IconBitmapData(width, height, stride, bgra);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (hdc != nint.Zero)
+            {
+                _ = NativeMethods.ReleaseDC(nint.Zero, hdc);
+            }
+
+            if (hBitmap != nint.Zero)
+            {
+                _ = NativeMethods.DeleteObject(hBitmap);
+            }
+
+            if (factory is not null && Marshal.IsComObject(factory))
+            {
+                Marshal.ReleaseComObject(factory);
             }
         }
     }

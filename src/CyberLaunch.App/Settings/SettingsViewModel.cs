@@ -59,6 +59,56 @@ public sealed class SliceSlotItemViewModel : INotifyPropertyChanged
     }
 }
 
+public enum TaskbarAppFilter
+{
+    All,
+    Running,
+    Pinned
+}
+
+public sealed class TaskbarAppCandidateViewModel
+{
+    public required string DeduplicationKey { get; init; }
+    public required string DisplayName { get; init; }
+    public required string Target { get; init; }
+    public required string Arguments { get; init; }
+    public required string WorkingDirectory { get; init; }
+    public required ActionType ActionType { get; init; }
+    public required bool IsRunning { get; set; }
+    public required bool IsPinned { get; set; }
+    public string Subtitle { get; set; } = string.Empty;
+    public ImageSource? Icon { get; init; }
+    public bool HasIcon => Icon is not null;
+
+    public string SourceBadge => (IsRunning, IsPinned) switch
+    {
+        (true, true) => "ОТКР • ЗАКР",
+        (true, false) => "ОТКРЫТО",
+        _ => "ЗАКРЕПЛЕНО"
+    };
+
+    public string BadgeForeground => (IsRunning, IsPinned) switch
+    {
+        (true, true) => "#D8B4FE",
+        (true, false) => "#6EE7B7",
+        _ => "#67F2FF"
+    };
+
+    public string BadgeBackground => (IsRunning, IsPinned) switch
+    {
+        (true, true) => "#2B1D47",
+        (true, false) => "#13352F",
+        _ => "#172236"
+    };
+
+    public string BadgeBorder => (IsRunning, IsPinned) switch
+    {
+        (true, true) => "#6D28D9",
+        (true, false) => "#10B981",
+        _ => "#2E3F5B"
+    };
+}
+
 public sealed class SettingsViewModel : INotifyPropertyChanged
 {
     public const int MinSlicesPerMenu = 4;
@@ -67,10 +117,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private readonly IParametricLayoutEngine _layoutEngine;
     private readonly IMonitorService _monitorService;
     private readonly IConfigStore _configStore;
+    private readonly ITaskbarAppsDiscoveryService? _taskbarAppsDiscovery;
     private readonly Action<AppConfig>? _onConfigChanged;
     private readonly Action? _onShowPreviewOnDesktop;
     private readonly Action<AppConfig>? _onConfigReloaded;
     private readonly MenuSession _menuSession = new();
+    private readonly List<TaskbarAppCandidateViewModel> _allTaskbarApps = [];
 
     private AppConfig _config;
     private LayoutGeometryResult _geometry = null!;
@@ -82,6 +134,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private LayoutPreset? _selectedLayoutPreset;
     private ThemePreset? _selectedThemePreset;
     private bool _suppressPresetAutoApply;
+    private TaskbarAppFilter _selectedTaskbarFilter = TaskbarAppFilter.All;
+    private string _taskbarSearchQuery = string.Empty;
 
     public SettingsViewModel(
         AppConfig config,
@@ -91,12 +145,14 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         Func<SliceItem, ImageSource?>? iconResolver = null,
         Action<AppConfig>? onConfigChanged = null,
         Action? onShowPreviewOnDesktop = null,
-        Action<AppConfig>? onConfigReloaded = null)
+        Action<AppConfig>? onConfigReloaded = null,
+        ITaskbarAppsDiscoveryService? taskbarAppsDiscovery = null)
     {
         _config = ConfigValidator.Normalize(config ?? throw new ArgumentNullException(nameof(config)));
         _layoutEngine = layoutEngine ?? throw new ArgumentNullException(nameof(layoutEngine));
         _monitorService = monitorService ?? throw new ArgumentNullException(nameof(monitorService));
         _configStore = configStore ?? throw new ArgumentNullException(nameof(configStore));
+        _taskbarAppsDiscovery = taskbarAppsDiscovery;
         IconResolver = iconResolver;
         _onConfigChanged = onConfigChanged;
         _onShowPreviewOnDesktop = onShowPreviewOnDesktop;
@@ -104,6 +160,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
         _menuSession.ResetToRoot(_config.RootMenu);
         RefreshAllCollections();
+        RefreshTaskbarApps(updateStatus: false);
         RecomputeGeometry(notifyCanvas: false);
     }
 
@@ -126,6 +183,54 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public ObservableCollection<ThemePreset> ThemePresets { get; } = [];
     public ObservableCollection<ThemePreset> BuiltInThemePresets { get; } = [];
     public ObservableCollection<MonitorOption> AvailableMonitors { get; } = [];
+    public ObservableCollection<TaskbarAppCandidateViewModel> FilteredTaskbarApps { get; } = [];
+
+    public TaskbarAppFilter SelectedTaskbarFilter
+    {
+        get => _selectedTaskbarFilter;
+        set
+        {
+            if (_selectedTaskbarFilter != value)
+            {
+                _selectedTaskbarFilter = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsTaskbarFilterAll));
+                OnPropertyChanged(nameof(IsTaskbarFilterRunning));
+                OnPropertyChanged(nameof(IsTaskbarFilterPinned));
+                ApplyTaskbarAppsFilter();
+            }
+        }
+    }
+
+    public bool IsTaskbarFilterAll => _selectedTaskbarFilter == TaskbarAppFilter.All;
+    public bool IsTaskbarFilterRunning => _selectedTaskbarFilter == TaskbarAppFilter.Running;
+    public bool IsTaskbarFilterPinned => _selectedTaskbarFilter == TaskbarAppFilter.Pinned;
+
+    public string TaskbarSearchQuery
+    {
+        get => _taskbarSearchQuery;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (!string.Equals(_taskbarSearchQuery, next, StringComparison.Ordinal))
+            {
+                _taskbarSearchQuery = next;
+                OnPropertyChanged();
+                ApplyTaskbarAppsFilter();
+            }
+        }
+    }
+
+    public int TaskbarAllCount => _allTaskbarApps.Count;
+    public int TaskbarRunningCount => _allTaskbarApps.Count(a => a.IsRunning);
+    public int TaskbarPinnedCount => _allTaskbarApps.Count(a => a.IsPinned);
+    public string TaskbarFilterAllLabel => $"Все ({TaskbarAllCount})";
+    public string TaskbarFilterRunningLabel => $"Открытые ({TaskbarRunningCount})";
+    public string TaskbarFilterPinnedLabel => $"Закреплённые ({TaskbarPinnedCount})";
+    public bool HasFilteredTaskbarApps => FilteredTaskbarApps.Count > 0;
+    public string TaskbarEmptyMessage => string.IsNullOrWhiteSpace(_taskbarSearchQuery)
+        ? "Приложения на панели задач не найдены — нажмите «↻ Обновить»."
+        : $"По запросу «{_taskbarSearchQuery}» ничего не найдено.";
 
     public IReadOnlyList<EnumOption<ActionType>> ActionTypeOptions { get; } =
     [
@@ -1313,6 +1418,184 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
         SelectedSlotIconPath = null;
         StatusMessage = "Пользовательская иконка сброшена";
+    }
+
+    // --- Taskbar Apps Picker (Running + Pinned) ---
+
+    public void SetTaskbarFilter(TaskbarAppFilter filter) => SelectedTaskbarFilter = filter;
+
+    public void RefreshTaskbarApps(bool updateStatus = true)
+    {
+        _allTaskbarApps.Clear();
+
+        if (_taskbarAppsDiscovery is not null)
+        {
+            var discovered = _taskbarAppsDiscovery.GetTaskbarApps();
+            var merged = new Dictionary<string, TaskbarAppCandidateViewModel>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var app in discovered)
+            {
+                var key = TaskbandFavoritesParser.BuildDeduplicationKey(app.ActionType, app.Target, app.Arguments);
+                if (merged.TryGetValue(key, out var existing))
+                {
+                    if (app.Source == TaskbarAppSource.Running)
+                    {
+                        existing.IsRunning = true;
+                        if (!string.IsNullOrWhiteSpace(app.Subtitle))
+                        {
+                            existing.Subtitle = app.Subtitle;
+                        }
+                    }
+                    else
+                    {
+                        existing.IsPinned = true;
+                    }
+                }
+                else
+                {
+                    var probeSlice = new SliceItem
+                    {
+                        ActionType = app.ActionType,
+                        Target = app.IconTarget ?? app.Target,
+                        Label = app.DisplayName
+                    };
+                    var candidate = new TaskbarAppCandidateViewModel
+                    {
+                        DeduplicationKey = key,
+                        DisplayName = app.DisplayName,
+                        Target = app.Target,
+                        Arguments = app.Arguments,
+                        WorkingDirectory = app.WorkingDirectory,
+                        ActionType = app.ActionType,
+                        IsRunning = app.Source == TaskbarAppSource.Running,
+                        IsPinned = app.Source == TaskbarAppSource.Pinned,
+                        Subtitle = app.Subtitle ?? (app.Source == TaskbarAppSource.Pinned ? "Закреплено на панели задач" : string.Empty),
+                        Icon = IconResolver?.Invoke(probeSlice)
+                    };
+                    merged[key] = candidate;
+                    _allTaskbarApps.Add(candidate);
+                }
+            }
+        }
+
+        ApplyTaskbarAppsFilter();
+        OnPropertyChanged(nameof(TaskbarAllCount));
+        OnPropertyChanged(nameof(TaskbarRunningCount));
+        OnPropertyChanged(nameof(TaskbarPinnedCount));
+        OnPropertyChanged(nameof(TaskbarFilterAllLabel));
+        OnPropertyChanged(nameof(TaskbarFilterRunningLabel));
+        OnPropertyChanged(nameof(TaskbarFilterPinnedLabel));
+
+        if (updateStatus)
+        {
+            StatusMessage = $"Панель задач обновлена: открытых {TaskbarRunningCount}, закреплённых {TaskbarPinnedCount}";
+        }
+    }
+
+    public void AssignTaskbarAppToSelectedSlot(TaskbarAppCandidateViewModel? candidate)
+    {
+        if (candidate is null || SelectedSlot is null)
+        {
+            return;
+        }
+
+        ApplyTaskbarCandidateToSlice(SelectedSlot, candidate);
+        RefreshSlotRow(_selectedSlotIndex);
+        NotifySelectedSlotFields();
+        CommitConfigEdit(recomputeLayout: false);
+        StatusMessage = $"В слот #{_selectedSlotIndex + 1} назначено: {candidate.DisplayName}";
+    }
+
+    public bool AddTaskbarAppToNextSlot(TaskbarAppCandidateViewModel? candidate)
+    {
+        if (candidate is null)
+        {
+            return false;
+        }
+
+        var slices = _menuSession.CurrentNode.Slices;
+        var targetIndex = -1;
+
+        if (_selectedSlotIndex >= 0 && _selectedSlotIndex < slices.Count && slices[_selectedSlotIndex].ActionType == ActionType.Empty)
+        {
+            targetIndex = _selectedSlotIndex;
+        }
+        else
+        {
+            for (var i = 0; i < slices.Count; i++)
+            {
+                if (slices[i].ActionType == ActionType.Empty)
+                {
+                    targetIndex = i;
+                    break;
+                }
+            }
+        }
+
+        var addedNewSlot = false;
+        if (targetIndex < 0)
+        {
+            if (slices.Count >= MaxSlicesPerMenu)
+            {
+                StatusMessage = $"Достигнут максимум слотов ({MaxSlicesPerMenu}) — выберите слот и нажмите «В слот»";
+                return false;
+            }
+
+            slices.Add(DefaultConfigFactory.CreateEmptySlot());
+            targetIndex = slices.Count - 1;
+            addedNewSlot = true;
+        }
+
+        ApplyTaskbarCandidateToSlice(slices[targetIndex], candidate);
+        RebuildSliceRows();
+        _selectedSlotIndex = targetIndex;
+        NotifySlotSelectionChanged();
+        CommitConfigEdit(recomputeLayout: addedNewSlot);
+        StatusMessage = $"Добавлено в слот #{targetIndex + 1}: {candidate.DisplayName}";
+        return true;
+    }
+
+    private static void ApplyTaskbarCandidateToSlice(SliceItem slice, TaskbarAppCandidateViewModel candidate)
+    {
+        slice.Label = candidate.DisplayName;
+        slice.ActionType = candidate.ActionType;
+        slice.Target = candidate.Target;
+        slice.Arguments = candidate.Arguments;
+        slice.WorkingDirectory = candidate.WorkingDirectory;
+        slice.IconPath = null;
+        slice.Children = null;
+    }
+
+    private void ApplyTaskbarAppsFilter()
+    {
+        FilteredTaskbarApps.Clear();
+        var query = _taskbarSearchQuery.Trim();
+
+        foreach (var app in _allTaskbarApps)
+        {
+            if (_selectedTaskbarFilter == TaskbarAppFilter.Running && !app.IsRunning)
+            {
+                continue;
+            }
+
+            if (_selectedTaskbarFilter == TaskbarAppFilter.Pinned && !app.IsPinned)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(query) &&
+                !app.DisplayName.Contains(query, StringComparison.CurrentCultureIgnoreCase) &&
+                !app.Subtitle.Contains(query, StringComparison.CurrentCultureIgnoreCase) &&
+                !app.Target.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            {
+                continue;
+            }
+
+            FilteredTaskbarApps.Add(app);
+        }
+
+        OnPropertyChanged(nameof(HasFilteredTaskbarApps));
+        OnPropertyChanged(nameof(TaskbarEmptyMessage));
     }
 
     // --- Drag & Drop ---

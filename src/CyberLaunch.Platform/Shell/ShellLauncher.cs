@@ -63,12 +63,25 @@ public sealed unsafe class ShellLauncher : IShellLauncher
             ? Environment.ExpandEnvironmentVariables(item.Arguments)
             : defaultArgs ?? string.Empty;
 
-        var psi = new ProcessStartInfo
+        ProcessStartInfo psi;
+        if (resolvedTarget.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
         {
-            FileName = resolvedTarget,
-            Arguments = args,
-            UseShellExecute = true
-        };
+            psi = new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = string.IsNullOrWhiteSpace(args) ? resolvedTarget : $"{resolvedTarget} {args}",
+                UseShellExecute = true
+            };
+        }
+        else
+        {
+            psi = new ProcessStartInfo
+            {
+                FileName = resolvedTarget,
+                Arguments = args,
+                UseShellExecute = true
+            };
+        }
 
         if (!string.IsNullOrWhiteSpace(item.WorkingDirectory))
         {

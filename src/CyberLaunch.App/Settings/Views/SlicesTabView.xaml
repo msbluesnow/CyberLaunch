@@ -123,6 +123,178 @@
                 </StackPanel>
             </Border>
 
+            <!-- Quick Add from Windows Taskbar (Running + Pinned) -->
+            <Border Style="{StaticResource StudioCardStyle}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <TextBlock Style="{StaticResource StudioSectionTitleStyle}"
+                                   Margin="0"
+                                   VerticalAlignment="Center"
+                                   Text="Добавить с панели задач (открытые и закреплённые)" />
+                        <Button DockPanel.Dock="Right"
+                                HorizontalAlignment="Right"
+                                Content="↻ Обновить"
+                                Padding="10,5"
+                                Click="OnRefreshTaskbarAppsClick" />
+                    </DockPanel>
+
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button Grid.Column="0"
+                                Content="{Binding TaskbarFilterAllLabel}"
+                                Padding="10,5"
+                                Margin="0,0,6,0"
+                                Tag="All"
+                                Click="OnTaskbarFilterClick">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsTaskbarFilterAll}" Value="True">
+                                            <Setter Property="BorderBrush" Value="#00E5FF" />
+                                            <Setter Property="Background" Value="#1B3048" />
+                                            <Setter Property="Foreground" Value="#67F2FF" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+
+                        <Button Grid.Column="1"
+                                Content="{Binding TaskbarFilterRunningLabel}"
+                                Padding="10,5"
+                                Margin="0,0,6,0"
+                                Tag="Running"
+                                Click="OnTaskbarFilterClick">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsTaskbarFilterRunning}" Value="True">
+                                            <Setter Property="BorderBrush" Value="#10B981" />
+                                            <Setter Property="Background" Value="#13352F" />
+                                            <Setter Property="Foreground" Value="#6EE7B7" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+
+                        <Button Grid.Column="2"
+                                Content="{Binding TaskbarFilterPinnedLabel}"
+                                Padding="10,5"
+                                Margin="0,0,8,0"
+                                Tag="Pinned"
+                                Click="OnTaskbarFilterClick">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsTaskbarFilterPinned}" Value="True">
+                                            <Setter Property="BorderBrush" Value="#00E5FF" />
+                                            <Setter Property="Background" Value="#1B3048" />
+                                            <Setter Property="Foreground" Value="#67F2FF" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+
+                        <TextBox Grid.Column="3"
+                                 Text="{Binding TaskbarSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Фильтр по названию программы" />
+                    </Grid>
+
+                    <ListBox ItemsSource="{Binding FilteredTaskbarApps}"
+                             MaxHeight="190"
+                             Visibility="{Binding HasFilteredTaskbarApps, Converter={StaticResource BoolToVis}}"
+                             MouseDoubleClick="OnTaskbarAppDoubleClick">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,1">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="26" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Grid.Column="0"
+                                            Width="22"
+                                            Height="22"
+                                            CornerRadius="5"
+                                            Background="#0F172A"
+                                            VerticalAlignment="Center">
+                                        <Image Source="{Binding Icon}"
+                                               Width="18"
+                                               Height="18"
+                                               RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Border>
+
+                                    <StackPanel Grid.Column="1"
+                                                Margin="6,0,8,0"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding DisplayName}"
+                                                   Foreground="#F1F5F9"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="12"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Subtitle}"
+                                                   Foreground="#94A3B8"
+                                                   FontSize="10.5"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+
+                                    <Border Grid.Column="2"
+                                            Background="{Binding BadgeBackground}"
+                                            BorderBrush="{Binding BadgeBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="5"
+                                            Padding="6,2"
+                                            Margin="0,0,6,0"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding SourceBadge}"
+                                                   Foreground="{Binding BadgeForeground}"
+                                                   FontSize="9.5"
+                                                   FontWeight="SemiBold" />
+                                    </Border>
+
+                                    <Button Grid.Column="3"
+                                            Content="В слот"
+                                            Padding="8,4"
+                                            FontSize="11"
+                                            Margin="0,0,4,0"
+                                            VerticalAlignment="Center"
+                                            ToolTip="Назначить в текущий выбранный слот"
+                                            Tag="{Binding}"
+                                            Click="OnAssignTaskbarAppClick" />
+
+                                    <Button Grid.Column="4"
+                                            Style="{StaticResource PrimaryCyanButtonStyle}"
+                                            Content="+ В колесо"
+                                            Padding="8,4"
+                                            FontSize="11"
+                                            VerticalAlignment="Center"
+                                            ToolTip="Добавить в ближайший пустой слот «+ Добавить» (или создать новый слот)"
+                                            Tag="{Binding}"
+                                            Click="OnAddTaskbarAppToWheelClick" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock Text="{Binding TaskbarEmptyMessage}"
+                               Foreground="#94A3B8"
+                               FontSize="11.5"
+                               Margin="2,4,2,2"
+                               Visibility="{Binding HasFilteredTaskbarApps, Converter={StaticResource InverseBoolToVis}}" />
+                </StackPanel>
+            </Border>
+
             <!-- Selected Slot Inspector -->
             <Border Style="{StaticResource StudioCardStyle}"
                     IsEnabled="{Binding HasSelectedSlot}">
