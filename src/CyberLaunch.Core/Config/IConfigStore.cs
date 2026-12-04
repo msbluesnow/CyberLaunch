@@ -32,7 +32,7 @@ public static class ConfigValidator
         result.CustomThemePresets ??= [];
 
         result.Activation.HoverDwellMs = Math.Clamp(result.Activation.HoverDwellMs, 0, 2000);
-        result.Activation.FallbackHotkey ??= "Ctrl+Space";
+        result.Activation.FallbackHotkey ??= string.Empty;
 
         NormalizeLayout(result.Layout);
         NormalizeTheme(result.Theme);

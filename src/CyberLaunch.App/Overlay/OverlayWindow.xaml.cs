@@ -18,6 +18,7 @@ public partial class OverlayWindow : Window
     private DispatcherTimer? _dwellTimer;
     private int _dwellSlotIndex = -1;
     private ScaleTransform? _openScale;
+    private long _lastShowTickMs;
     private bool _suppressDeactivate;
     private bool _isHiding;
     private DependencyPropertyDescriptor? _hoveredDescriptor;
@@ -93,6 +94,8 @@ public partial class OverlayWindow : Window
             {
                 StopOpenAnimation();
             }
+
+            _lastShowTickMs = Environment.TickCount64;
         }
         finally
         {
@@ -144,6 +147,11 @@ public partial class OverlayWindow : Window
     {
         base.OnDeactivated(e);
         if (_suppressDeactivate || _isHiding || !IsVisible || !DismissOnDeactivate)
+        {
+            return;
+        }
+
+        if ((Environment.TickCount64 - _lastShowTickMs) < 200)
         {
             return;
         }

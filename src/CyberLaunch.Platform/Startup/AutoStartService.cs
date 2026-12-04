@@ -44,8 +44,8 @@ public sealed class AutoStartService : IAutoStartService
 
                 var normalizedPath = NormalizeExecutablePath(executablePath);
                 using var key = Registry.CurrentUser.CreateSubKey(RunSubKeyPath, writable: true);
-                key?.SetValue(ValueName, $"\"{normalizedPath}\"", RegistryValueKind.String);
-                _logger?.Info($"Auto-start enabled: \"{normalizedPath}\"");
+                key?.SetValue(ValueName, $"\"{normalizedPath}\" --background", RegistryValueKind.String);
+                _logger?.Info($"Auto-start enabled: \"{normalizedPath}\" --background");
             }
             else
             {

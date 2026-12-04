@@ -29,8 +29,8 @@
                         </Grid.ColumnDefinitions>
                         <TextBox Grid.Column="0"
                                  Text="{Binding FallbackHotkey, UpdateSourceTrigger=PropertyChanged}" />
-                        <Button Grid.Column="1" Content="Ctrl+Space" Margin="6,0,0,0" Padding="9,5"
-                                Tag="Ctrl+Space" Click="OnQuickHotkeyClick" />
+                        <Button Grid.Column="1" Content="Отключить" Margin="6,0,0,0" Padding="9,5"
+                                Tag="" Click="OnQuickHotkeyClick" />
                         <Button Grid.Column="2" Content="Alt+Space" Margin="6,0,0,0" Padding="9,5"
                                 Tag="Alt+Space" Click="OnQuickHotkeyClick" />
                     </Grid>

@@ -25,6 +25,7 @@ namespace CyberLaunch.App;
 public partial class App : Application
 {
     private const string SingleInstanceMutexName = @"Local\CyberLaunch_SingleInstance_Mutex";
+    private const string WakeEventName = @"Local\CyberLaunch_Wake_Event";
     private const int WmHotkey = 0x0312;
     private const int WmDisplayChange = 0x007E;
 
@@ -33,6 +34,8 @@ public partial class App : Application
 
     private readonly HashSet<OverlayWindow> _observedOverlayWindows = [];
     private Mutex? _singleInstanceMutex;
+    private EventWaitHandle? _wakeEvent;
+    private RegisteredWaitHandle? _wakeWaitHandle;
     private FileLogger? _logger;
     private ConfigStore? _configStore;
     private AppConfig? _config;
@@ -62,6 +65,7 @@ public partial class App : Application
 
         var startupTimer = Stopwatch.StartNew();
         var args = e.Args ?? [];
+        var isBackground = args.Any(a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
         var isSmokeCycle = args.Any(a => string.Equals(a, "--smoke-cycle", StringComparison.OrdinalIgnoreCase));
         var captureDir = ParseArgValue(args, "--capture-screenshots");
         var isAutomationMode = isSmokeCycle || !string.IsNullOrEmpty(captureDir);
@@ -73,12 +77,33 @@ public partial class App : Application
             _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var createdNew);
             if (!createdNew)
             {
-                _logger.Info("Another CyberLaunch instance is already running. Exiting.");
+                if (!isBackground && EventWaitHandle.TryOpenExisting(WakeEventName, out var existingWake))
+                {
+                    using (existingWake)
+                    {
+                        existingWake.Set();
+                    }
+
+                    _logger.Info("Another CyberLaunch instance is already running; signaled it to open overlay.");
+                }
+                else
+                {
+                    _logger.Info("Another CyberLaunch instance is already running. Exiting.");
+                }
+
                 _singleInstanceMutex.Dispose();
                 _singleInstanceMutex = null;
                 Shutdown(0);
                 return;
             }
+
+            _wakeEvent = new EventWaitHandle(initialState: false, EventResetMode.AutoReset, WakeEventName);
+            _wakeWaitHandle = ThreadPool.RegisterWaitForSingleObject(
+                _wakeEvent,
+                OnWakeEventSignaled,
+                state: null,
+                millisecondsTimeOutInterval: Timeout.Infinite,
+                executeOnlyOnce: false);
         }
 
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledDomainException;
@@ -136,7 +161,7 @@ public partial class App : Application
             _mouseButtonHookService.Install();
 
             _trayIconController = new TrayIconController(_config.Activation.InterceptWinKey);
-            _trayIconController.OpenMenuRequested += (_, _) => _overlayManager?.Show();
+            _trayIconController.OpenMenuRequested += (_, _) => ShowOverlayAndObserve();
             _trayIconController.OpenSettingsRequested += (_, _) => OpenSettingsWindow(null, -1);
             _trayIconController.ReloadConfigRequested += (_, _) => ReloadConfigFromDisk();
             _trayIconController.ToggleWinHookRequested += (_, _) => ToggleWinKeyHook();
@@ -154,6 +179,14 @@ public partial class App : Application
             else if (!string.IsNullOrEmpty(captureDir))
             {
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => RunScreenshotCaptureAsync(captureDir));
+            }
+            else if (!isBackground)
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+                {
+                    ShowOverlayAndObserve();
+                    _logger?.Info("Overlay shown on interactive launch.");
+                });
             }
         }
         catch (Exception ex)
@@ -246,6 +279,36 @@ public partial class App : Application
         return nint.Zero;
     }
 
+    private void OnWakeEventSignaled(object? state, bool timedOut)
+    {
+        if (timedOut || _cleanedUp)
+        {
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (_cleanedUp)
+            {
+                return;
+            }
+
+            ShowOverlayAndObserve();
+            _logger?.Info("Overlay opened via second-instance wakeup.");
+        });
+    }
+
+    private void ShowOverlayAndObserve()
+    {
+        if (_cleanedUp || _overlayManager is null)
+        {
+            return;
+        }
+
+        _overlayManager.Show();
+        ObserveOverlayWindows();
+    }
+
     private void OnTriggerToggleRequested(object? sender, EventArgs e)
     {
         if (_cleanedUp || _overlayManager is null)
@@ -255,29 +318,28 @@ public partial class App : Application
 
         if (Dispatcher.CheckAccess())
         {
-            _overlayManager.Toggle();
-            ObserveOverlayWindows();
-            if (!_overlayManager.IsVisible)
-            {
-                ScheduleIdleMemoryTrim();
-            }
+            ToggleOverlayWithLogging();
         }
         else
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-            {
-                if (_overlayManager is null)
-                {
-                    return;
-                }
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, ToggleOverlayWithLogging);
+        }
+    }
 
-                _overlayManager.Toggle();
-                ObserveOverlayWindows();
-                if (!_overlayManager.IsVisible)
-                {
-                    ScheduleIdleMemoryTrim();
-                }
-            });
+    private void ToggleOverlayWithLogging()
+    {
+        if (_cleanedUp || _overlayManager is null)
+        {
+            return;
+        }
+
+        var wasVisible = _overlayManager.IsVisible;
+        _overlayManager.Toggle();
+        ObserveOverlayWindows();
+        _logger?.Info(wasVisible ? "Overlay hidden by trigger." : "Overlay opened by trigger.");
+        if (!_overlayManager.IsVisible)
+        {
+            ScheduleIdleMemoryTrim();
         }
     }
 
@@ -742,6 +804,18 @@ public partial class App : Application
         }
 
         try { _monitorService?.Dispose(); } catch { }
+
+        if (_wakeWaitHandle is not null)
+        {
+            try { _wakeWaitHandle.Unregister(_wakeEvent); } catch { }
+            _wakeWaitHandle = null;
+        }
+
+        if (_wakeEvent is not null)
+        {
+            try { _wakeEvent.Dispose(); } catch { }
+            _wakeEvent = null;
+        }
 
         if (_singleInstanceMutex is not null)
         {

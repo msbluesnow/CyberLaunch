@@ -167,6 +167,7 @@ public sealed class ConfigStoreTests : IDisposable
         var config = DefaultConfigFactory.CreateDefault();
 
         Assert.Equal(8, config.RootMenu.Slices.Count);
+        Assert.Equal(string.Empty, config.Activation.FallbackHotkey);
         Assert.Equal(4, config.RootMenu.Slices.Count(s => s.ActionType != ActionType.Empty));
         Assert.Equal(4, config.RootMenu.Slices.Count(s => s.ActionType == ActionType.Empty));
 

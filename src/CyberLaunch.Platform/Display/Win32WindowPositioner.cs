@@ -82,15 +82,29 @@ public sealed class Win32WindowPositioner : IWindowPositioner
             return;
         }
 
-        _ = NativeMethods.SetWindowPos(
-            hwnd,
-            NativeMethods.HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW);
-        _ = NativeMethods.BringWindowToTop(hwnd);
-        _ = NativeMethods.SetForegroundWindow(hwnd);
+        var fgHwnd = NativeMethods.GetForegroundWindow();
+        var curTid = NativeMethods.GetCurrentThreadId();
+        var fgTid = fgHwnd != nint.Zero ? NativeMethods.GetWindowThreadProcessId(fgHwnd, out _) : 0u;
+        var attached = fgTid != 0 && fgTid != curTid && NativeMethods.AttachThreadInput(curTid, fgTid, true);
+        try
+        {
+            _ = NativeMethods.SetWindowPos(
+                hwnd,
+                NativeMethods.HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW);
+            _ = NativeMethods.BringWindowToTop(hwnd);
+            _ = NativeMethods.SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached)
+            {
+                _ = NativeMethods.AttachThreadInput(curTid, fgTid, false);
+            }
+        }
     }
 }

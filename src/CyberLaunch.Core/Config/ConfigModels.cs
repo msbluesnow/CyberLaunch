@@ -43,7 +43,7 @@ public sealed class AppConfig
 public sealed class ActivationConfig
 {
     public bool InterceptWinKey { get; set; } = true;
-    public string FallbackHotkey { get; set; } = "Ctrl+Space";
+    public string FallbackHotkey { get; set; } = string.Empty;
     public MouseSideButton MouseSideButton { get; set; } = MouseSideButton.None;
     public SelectionMode SelectionMode { get; set; } = SelectionMode.HoverClick;
     public int HoverDwellMs { get; set; } = 0;

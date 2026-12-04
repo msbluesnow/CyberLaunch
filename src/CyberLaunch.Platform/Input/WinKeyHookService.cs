@@ -8,7 +8,7 @@ namespace CyberLaunch.Platform.Input;
 
 public sealed unsafe class WinKeyHookService : IWinKeyHookService
 {
-    private const ushort DummySentinelVk = 0xFF;
+    private const ushort DummySentinelVk = 0xE8;
 
     private readonly object _gate = new();
     private readonly WinKeyTapStateMachine _stateMachine = new();
@@ -140,8 +140,13 @@ public sealed unsafe class WinKeyHookService : IWinKeyHookService
                 var action = _stateMachine.OnKeyUp((int)kbd->vkCode, isInjected, kbd->time);
                 if (action == WinKeyAction.SuppressStartAndToggleOverlay)
                 {
-                    SendDummyKeySentinel();
+                    var sent = SendDummySentinelAndLWinUp();
                     DispatchWinKeyTapped();
+                    if (sent == 3)
+                    {
+                        // Swallow physical LWin Up so Windows receives 0xE8 DOWN -> 0xE8 UP -> LWin UP in order.
+                        return new nint(1);
+                    }
                 }
             }
         }
@@ -149,9 +154,9 @@ public sealed unsafe class WinKeyHookService : IWinKeyHookService
         return NativeMethods.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
     }
 
-    private static void SendDummyKeySentinel()
+    private static uint SendDummySentinelAndLWinUp()
     {
-        var inputs = stackalloc NativeMethods.INPUT[2];
+        var inputs = stackalloc NativeMethods.INPUT[3];
         inputs[0] = new NativeMethods.INPUT
         {
             type = NativeMethods.INPUT_KEYBOARD,
@@ -182,8 +187,23 @@ public sealed unsafe class WinKeyHookService : IWinKeyHookService
                 }
             }
         };
+        inputs[2] = new NativeMethods.INPUT
+        {
+            type = NativeMethods.INPUT_KEYBOARD,
+            u = new NativeMethods.INPUTUNION
+            {
+                ki = new NativeMethods.KEYBDINPUT
+                {
+                    wVk = (ushort)WinKeyTapStateMachine.VkLWin,
+                    wScan = 0,
+                    dwFlags = NativeMethods.KEYEVENTF_EXTENDEDKEY | NativeMethods.KEYEVENTF_KEYUP,
+                    time = 0,
+                    dwExtraInfo = 0
+                }
+            }
+        };
 
-        _ = NativeMethods.SendInput(2, inputs, sizeof(NativeMethods.INPUT));
+        return NativeMethods.SendInput(3, inputs, sizeof(NativeMethods.INPUT));
     }
 
     private void DispatchWinKeyTapped()
@@ -200,12 +220,17 @@ public sealed unsafe class WinKeyHookService : IWinKeyHookService
             syncContext.Post(static state =>
             {
                 var (sender, evt) = ((WinKeyHookService, EventHandler))state!;
+                sender._logger?.Info("LWin tap detected; toggling overlay.");
                 evt.Invoke(sender, EventArgs.Empty);
             }, (this, handler));
         }
         else
         {
-            _ = Task.Run(() => handler.Invoke(this, EventArgs.Empty));
+            _ = Task.Run(() =>
+            {
+                _logger?.Info("LWin tap detected; toggling overlay.");
+                handler.Invoke(this, EventArgs.Empty);
+            });
         }
     }
 }

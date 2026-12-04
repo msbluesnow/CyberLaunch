@@ -943,7 +943,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             ? "Резервный хоткей отключён"
             : HotkeyParser.TryParse(_config.Activation.FallbackHotkey, out var desc)
                 ? $"Распознан: {desc.CanonicalText}"
-                : "Неверный формат (пример: Ctrl+Space, Alt+Q, Ctrl+Shift+F1)";
+                : "Неверный формат (пример: Alt+Space, Alt+Q, Ctrl+Shift+F1)";
 
     public MouseSideButton MouseSideButton
     {
