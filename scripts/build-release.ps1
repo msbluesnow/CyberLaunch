@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.1.0",
     [switch]$SkipTests,
     [string]$OutputDir = "artifacts\release"
 )
@@ -44,7 +44,7 @@ function Format-FileSize {
 }
 
 if ($Version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') {
-    throw "Version '$Version' must be a numeric semantic version such as '1.0.0' (required by Windows Installer MSI)."
+    throw "Version '$Version' must be a numeric semantic version such as '1.1.0' (required by Windows Installer MSI)."
 }
 
 $repoRoot = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
