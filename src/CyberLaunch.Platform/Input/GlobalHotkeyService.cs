@@ -8,11 +8,13 @@ namespace CyberLaunch.Platform.Input;
 
 public sealed class GlobalHotkeyService : IGlobalHotkeyService
 {
-    private const int HotkeyId = 0x434C;
+    private const int BaseHotkeyId = 0x434C;
+    private const int ErrorHotkeyAlreadyRegistered = 1409;
 
+    private readonly object _gate = new();
+    private readonly Dictionary<int, HotkeyDescriptor> _registeredById = new();
     private readonly ILogger? _logger;
     private nint _windowHandle;
-    private bool _isRegistered;
     private bool _disposed;
 
     public GlobalHotkeyService(ILogger? logger = null)
@@ -24,18 +26,85 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
 
     public IReadOnlyList<HotkeyRegistrationResult> SyncHotkeys(nint windowHandle, IReadOnlyList<HotkeyDescriptor> descriptors)
     {
-        Unregister();
-        var results = new List<HotkeyRegistrationResult>();
-        if (descriptors is null || descriptors.Count == 0)
+        lock (_gate)
         {
+            UnregisterCore();
+
+            var results = new List<HotkeyRegistrationResult>();
+            if (descriptors is null || descriptors.Count == 0)
+            {
+                return results;
+            }
+
+            var seen = new HashSet<(uint Modifiers, int VirtualKey)>();
+            var nextId = BaseHotkeyId;
+
+            if (_disposed || windowHandle == nint.Zero)
+            {
+                foreach (var desc in descriptors)
+                {
+                    var modifiers = BuildModifiers(desc);
+                    if (!seen.Add((modifiers, desc.VirtualKey)))
+                    {
+                        continue;
+                    }
+
+                    results.Add(new HotkeyRegistrationResult(
+                        desc.CanonicalText ?? string.Empty,
+                        IsRegistered: false,
+                        Win32ErrorCode: 0,
+                        ErrorReasonKey: "common.conflict"));
+                }
+
+                return results;
+            }
+
+            _windowHandle = windowHandle;
+
+            foreach (var desc in descriptors)
+            {
+                var modifiers = BuildModifiers(desc);
+                if (!seen.Add((modifiers, desc.VirtualKey)))
+                {
+                    continue;
+                }
+
+                var canonical = desc.CanonicalText ?? string.Empty;
+                if (desc.VirtualKey <= 0)
+                {
+                    results.Add(new HotkeyRegistrationResult(
+                        canonical,
+                        IsRegistered: false,
+                        Win32ErrorCode: 0,
+                        ErrorReasonKey: "common.conflict"));
+                    continue;
+                }
+
+                var id = nextId++;
+                if (NativeMethods.RegisterHotKey(windowHandle, id, modifiers | NativeMethods.MOD_NOREPEAT, (uint)desc.VirtualKey))
+                {
+                    _registeredById[id] = desc;
+                    _logger?.Info($"Global hotkey registered: {canonical} (id=0x{id:X})");
+                    results.Add(new HotkeyRegistrationResult(canonical, IsRegistered: true));
+                }
+                else
+                {
+                    var err = Marshal.GetLastWin32Error();
+                    var reasonKey = err == ErrorHotkeyAlreadyRegistered
+                        ? "studio.triggers.hotkeyConflictTooltip"
+                        : "common.conflict";
+                    _logger?.Warn($"RegisterHotKey failed for '{canonical}' (Win32 error {err}).");
+                    results.Add(new HotkeyRegistrationResult(canonical, IsRegistered: false, Win32ErrorCode: err, ErrorReasonKey: reasonKey));
+                }
+            }
+
+            if (_registeredById.Count == 0)
+            {
+                _windowHandle = nint.Zero;
+            }
+
             return results;
         }
-
-        // Stage 0 stub (platform-v1 implements full multi-ID pool).
-        var first = descriptors[0];
-        var ok = Register(windowHandle, first);
-        results.Add(new HotkeyRegistrationResult(first.CanonicalText, ok));
-        return results;
     }
 
     public bool Register(nint windowHandle, HotkeyDescriptor descriptor)
@@ -45,65 +114,82 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
             return false;
         }
 
-        Unregister();
-
-        uint modifiers = NativeMethods.MOD_NOREPEAT;
-        if (descriptor.Ctrl) modifiers |= NativeMethods.MOD_CONTROL;
-        if (descriptor.Alt) modifiers |= NativeMethods.MOD_ALT;
-        if (descriptor.Shift) modifiers |= NativeMethods.MOD_SHIFT;
-        if (descriptor.Win) modifiers |= NativeMethods.MOD_WIN;
-
-        if (!NativeMethods.RegisterHotKey(windowHandle, HotkeyId, modifiers, (uint)descriptor.VirtualKey))
-        {
-            var err = Marshal.GetLastWin32Error();
-            _logger?.Warn($"RegisterHotKey failed for '{descriptor.CanonicalText}' (Win32 error {err}).");
-            return false;
-        }
-
-        _windowHandle = windowHandle;
-        _isRegistered = true;
-        _logger?.Info($"Global hotkey registered: {descriptor.CanonicalText}");
-        return true;
+        var results = SyncHotkeys(windowHandle, [descriptor]);
+        return results.Count == 1 && results[0].IsRegistered;
     }
 
     public void Unregister()
     {
-        if (!_isRegistered || _windowHandle == nint.Zero)
+        lock (_gate)
         {
-            _isRegistered = false;
-            _windowHandle = nint.Zero;
-            return;
+            UnregisterCore();
         }
-
-        if (!NativeMethods.UnregisterHotKey(_windowHandle, HotkeyId))
-        {
-            var err = Marshal.GetLastWin32Error();
-            _logger?.Warn($"UnregisterHotKey returned error {err}.");
-        }
-
-        _isRegistered = false;
-        _windowHandle = nint.Zero;
     }
 
     public bool ProcessMessage(int msg, nint wParam)
     {
-        if (msg == NativeMethods.WM_HOTKEY && _isRegistered && wParam == HotkeyId)
+        if (msg != NativeMethods.WM_HOTKEY)
         {
-            HotkeyPressed?.Invoke(this, EventArgs.Empty);
-            return true;
+            return false;
         }
 
-        return false;
+        var rawId = (long)wParam;
+        bool matched;
+        lock (_gate)
+        {
+            matched = !_disposed &&
+                      rawId is >= int.MinValue and <= int.MaxValue &&
+                      _registeredById.ContainsKey((int)rawId);
+        }
+
+        if (!matched)
+        {
+            return false;
+        }
+
+        HotkeyPressed?.Invoke(this, EventArgs.Empty);
+        return true;
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_gate)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            UnregisterCore();
+        }
+    }
+
+    private void UnregisterCore()
+    {
+        if (_windowHandle != nint.Zero && _registeredById.Count > 0)
+        {
+            foreach (var id in _registeredById.Keys)
+            {
+                if (!NativeMethods.UnregisterHotKey(_windowHandle, id))
+                {
+                    var err = Marshal.GetLastWin32Error();
+                    _logger?.Warn($"UnregisterHotKey(id=0x{id:X}) returned error {err}.");
+                }
+            }
         }
 
-        _disposed = true;
-        Unregister();
+        _registeredById.Clear();
+        _windowHandle = nint.Zero;
+    }
+
+    private static uint BuildModifiers(HotkeyDescriptor descriptor)
+    {
+        uint modifiers = 0;
+        if (descriptor.Ctrl) modifiers |= NativeMethods.MOD_CONTROL;
+        if (descriptor.Alt) modifiers |= NativeMethods.MOD_ALT;
+        if (descriptor.Shift) modifiers |= NativeMethods.MOD_SHIFT;
+        if (descriptor.Win) modifiers |= NativeMethods.MOD_WIN;
+        return modifiers;
     }
 }

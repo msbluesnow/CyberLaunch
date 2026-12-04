@@ -18,6 +18,7 @@ public sealed unsafe class WinKeyHookService : IWinKeyHookService
     private nint _hookHandle;
     private SynchronizationContext? _syncContext;
     private volatile bool _isEnabled = true;
+    private bool _hasStarted;
     private bool _disposed;
 
     public WinKeyHookService(ILogger? logger = null)
@@ -36,10 +37,17 @@ public sealed unsafe class WinKeyHookService : IWinKeyHookService
         get => _isEnabled;
         set
         {
-            _isEnabled = value;
-            if (!value)
+            lock (_gate)
             {
-                _stateMachine.Reset();
+                _isEnabled = value;
+                if (!value)
+                {
+                    Uninstall();
+                }
+                else if (!_disposed && _hasStarted && _hookHandle == nint.Zero)
+                {
+                    Install();
+                }
             }
         }
     }
@@ -61,12 +69,19 @@ public sealed unsafe class WinKeyHookService : IWinKeyHookService
     {
         lock (_gate)
         {
-            if (_disposed || _hookHandle != nint.Zero)
+            if (_disposed)
             {
                 return;
             }
 
-            _syncContext = SynchronizationContext.Current;
+            _hasStarted = true;
+            _syncContext = SynchronizationContext.Current ?? _syncContext;
+
+            if (!_isEnabled || _hookHandle != nint.Zero)
+            {
+                return;
+            }
+
             var moduleHandle = NativeMethods.GetModuleHandleW(null);
             _hookHandle = NativeMethods.SetWindowsHookExW(
                 NativeMethods.WH_KEYBOARD_LL,
@@ -113,13 +128,17 @@ public sealed unsafe class WinKeyHookService : IWinKeyHookService
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_gate)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            Uninstall();
         }
 
-        _disposed = true;
-        Uninstall();
         GC.SuppressFinalize(this);
     }
 

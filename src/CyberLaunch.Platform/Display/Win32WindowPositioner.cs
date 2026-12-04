@@ -110,6 +110,28 @@ public sealed class Win32WindowPositioner : IWindowPositioner
 
     public void SetDwmTransitionsDisabled(nint hwnd, bool disabled)
     {
-        // Stage 0 stub (platform-v1 implements DWMWA_TRANSITIONS_FORCEDISABLED).
+        if (hwnd == nint.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            var value = disabled ? 1 : 0;
+            var hr = NativeMethods.DwmSetWindowAttribute(
+                hwnd,
+                NativeMethods.DWMWA_TRANSITIONS_FORCEDISABLED,
+                ref value,
+                sizeof(int));
+
+            if (hr != 0)
+            {
+                _logger?.Warn($"DwmSetWindowAttribute(DWMWA_TRANSITIONS_FORCEDISABLED={value}) returned HRESULT 0x{hr:X8} for hwnd 0x{hwnd:X}.");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Warn($"DwmSetWindowAttribute failed for hwnd 0x{hwnd:X}: {ex.Message}");
+        }
     }
 }
