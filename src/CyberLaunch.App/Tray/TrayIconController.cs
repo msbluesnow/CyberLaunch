@@ -11,6 +11,7 @@ public sealed class TrayIconController : IDisposable
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly Forms.ContextMenuStrip _contextMenu;
     private readonly Forms.ToolStripMenuItem _openMenuItem;
+    private readonly Forms.ToolStripMenuItem _openSearchItem;
     private readonly Forms.ToolStripMenuItem _openSettingsItem;
     private readonly Forms.ToolStripMenuItem _reloadConfigItem;
     private readonly Forms.ToolStripMenuItem _winHookItem;
@@ -36,6 +37,9 @@ public sealed class TrayIconController : IDisposable
         _openMenuItem = new Forms.ToolStripMenuItem();
         _openMenuItem.Click += (_, _) => OpenMenuRequested?.Invoke(this, EventArgs.Empty);
 
+        _openSearchItem = new Forms.ToolStripMenuItem();
+        _openSearchItem.Click += (_, _) => OpenSearchRequested?.Invoke(this, EventArgs.Empty);
+
         _openSettingsItem = new Forms.ToolStripMenuItem();
         _openSettingsItem.Click += (_, _) => OpenSettingsRequested?.Invoke(this, EventArgs.Empty);
 
@@ -53,6 +57,7 @@ public sealed class TrayIconController : IDisposable
         _exitItem.Click += (_, _) => ExitRequested?.Invoke(this, EventArgs.Empty);
 
         _contextMenu.Items.Add(_openMenuItem);
+        _contextMenu.Items.Add(_openSearchItem);
         _contextMenu.Items.Add(_openSettingsItem);
         _contextMenu.Items.Add(_reloadConfigItem);
         _contextMenu.Items.Add(new Forms.ToolStripSeparator());
@@ -84,6 +89,7 @@ public sealed class TrayIconController : IDisposable
     }
 
     public event EventHandler? OpenMenuRequested;
+    public event EventHandler? OpenSearchRequested;
     public event EventHandler? OpenSettingsRequested;
     public event EventHandler? ReloadConfigRequested;
     public event EventHandler? ToggleWinHookRequested;
@@ -177,6 +183,7 @@ public sealed class TrayIconController : IDisposable
 
         var loc = LocalizationManager.Instance;
         _openMenuItem.Text = loc.Get("tray.openMenu");
+        _openSearchItem.Text = loc.Get("tray.search");
         _openSettingsItem.Text = loc.Get("tray.settings");
         _reloadConfigItem.Text = loc.Get("tray.reloadConfig");
         _winHookItem.Text = loc.Get("tray.interceptWinKey");

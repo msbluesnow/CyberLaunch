@@ -52,6 +52,15 @@ public class CyberOverlayCanvas : FrameworkElement
     private HitTestResult _pressedHit = HitTestResult.None;
     private ScaleTransform? _transitionScale;
 
+    // Studio drag-to-reorder state (design mode only)
+    private const double DragStartThresholdDip = 6.0;
+    private int _dragCandidateSlotIndex = -1;
+    private int _dragSourceSlotIndex = -1;
+    private int _dragTargetSlotIndex = -1;
+    private bool _isSliceDragging;
+    private Point _dragStartPoint;
+    private Window? _dragKeyWindow;
+
     public CyberOverlayCanvas()
     {
         Focusable = false;
@@ -318,6 +327,7 @@ public class CyberOverlayCanvas : FrameworkElement
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        CancelSliceDrag();
         StopAnimations();
         HoveredSlotIndex = -1;
         _hoveredHubRegion = HitRegionKind.None;
@@ -334,13 +344,34 @@ public class CyberOverlayCanvas : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        UpdateHoverFromPoint(e.GetPosition(this));
+        var point = e.GetPosition(this);
+        UpdateHoverFromPoint(point);
+        UpdateSliceDrag(e, point);
     }
 
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
+        CancelSliceDrag();
         ClearHoverState();
+    }
+
+    protected override void OnMouseUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseUp(e);
+
+        if (e.ChangedButton != MouseButton.Middle || IsDesignMode)
+        {
+            return;
+        }
+
+        // Middle click on a live slice opens it in Studio.
+        var hit = HitTestAt(e.GetPosition(this));
+        if (hit.Region == HitRegionKind.Slice)
+        {
+            RaiseEditSlotRequested(hit.SlotIndex);
+            e.Handled = true;
+        }
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -358,11 +389,19 @@ public class CyberOverlayCanvas : FrameworkElement
             var item = GetSliceItem(hit.SlotIndex);
             if (item is null || item.ActionType == ActionType.Empty)
             {
+                _dragCandidateSlotIndex = hit.SlotIndex;
+                _dragStartPoint = e.GetPosition(this);
                 RaiseEmptySlotInvoked(hit.SlotIndex);
             }
             else if (e.ClickCount >= 2 && item.ActionType == ActionType.Submenu)
             {
+                CancelSliceDrag();
                 RaiseSlotInvoked(hit.SlotIndex);
+            }
+            else
+            {
+                _dragCandidateSlotIndex = hit.SlotIndex;
+                _dragStartPoint = e.GetPosition(this);
             }
 
             e.Handled = true;
@@ -384,6 +423,22 @@ public class CyberOverlayCanvas : FrameworkElement
 
         if (IsDesignMode)
         {
+            if (_isSliceDragging)
+            {
+                var source = _dragSourceSlotIndex;
+                var target = hit.Region == HitRegionKind.Slice ? hit.SlotIndex : -1;
+                CancelSliceDrag();
+                if (source >= 0 && target >= 0 && target != source)
+                {
+                    RaiseSlotReordered(source, target);
+                }
+
+                e.Handled = true;
+                return;
+            }
+
+            CancelSliceDrag();
+
             if (hit.Region == HitRegionKind.BackButton && pressed.Region == HitRegionKind.BackButton && CanGoBack)
             {
                 RaiseBackRequested();
@@ -405,7 +460,7 @@ public class CyberOverlayCanvas : FrameworkElement
 
         if (AllowFlickRelease && hit.Region == HitRegionKind.Slice)
         {
-            InvokeLiveSlice(hit.SlotIndex);
+            InvokeLiveSliceWithModifiers(hit.SlotIndex);
             e.Handled = true;
             return;
         }
@@ -451,8 +506,20 @@ public class CyberOverlayCanvas : FrameworkElement
                 e.Handled = true;
                 break;
 
+            case HitRegionKind.SearchButton:
+                if (ShowSearchButton)
+                {
+                    RaiseSearchRequested();
+                }
+                else
+                {
+                    RaiseCenterHubClicked();
+                }
+                e.Handled = true;
+                break;
+
             case HitRegionKind.Slice:
-                InvokeLiveSlice(hit.SlotIndex);
+                InvokeLiveSliceWithModifiers(hit.SlotIndex);
                 e.Handled = true;
                 break;
         }
@@ -520,16 +587,128 @@ public class CyberOverlayCanvas : FrameworkElement
         ClearHoverState();
     }
 
-    private void InvokeLiveSlice(int slotIndex)
+    /// <summary>
+    /// Live click on a slice: Shift = run as administrator, Ctrl = edit in Studio, otherwise normal invoke.
+    /// </summary>
+    private void InvokeLiveSliceWithModifiers(int slotIndex)
     {
         var item = GetSliceItem(slotIndex);
-        if (item is null || item.ActionType == ActionType.Empty)
+        var isEmpty = item is null || item.ActionType == ActionType.Empty;
+        var modifiers = Keyboard.Modifiers;
+
+        if (isEmpty)
         {
             RaiseEmptySlotInvoked(slotIndex);
+        }
+        else if ((modifiers & ModifierKeys.Control) != 0)
+        {
+            RaiseEditSlotRequested(slotIndex);
+        }
+        else if ((modifiers & ModifierKeys.Shift) != 0 && item!.ActionType != ActionType.Submenu)
+        {
+            RaiseSlotInvoked(slotIndex, runAsAdmin: true);
         }
         else
         {
             RaiseSlotInvoked(slotIndex);
+        }
+    }
+
+    private void UpdateSliceDrag(MouseEventArgs e, Point point)
+    {
+        if (!IsDesignMode || _dragCandidateSlotIndex < 0)
+        {
+            return;
+        }
+
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            CancelSliceDrag();
+            return;
+        }
+
+        if (!_isSliceDragging)
+        {
+            var dx = point.X - _dragStartPoint.X;
+            var dy = point.Y - _dragStartPoint.Y;
+            if (Math.Sqrt((dx * dx) + (dy * dy)) <= DragStartThresholdDip)
+            {
+                return;
+            }
+
+            _isSliceDragging = true;
+            _dragSourceSlotIndex = _dragCandidateSlotIndex;
+            Cursor = Cursors.SizeAll;
+            CaptureMouse();
+            AttachDragKeyHandler();
+        }
+
+        var hit = HitTestAt(point);
+        var target = hit.Region == HitRegionKind.Slice && hit.SlotIndex != _dragSourceSlotIndex
+            ? hit.SlotIndex
+            : -1;
+        if (target != _dragTargetSlotIndex)
+        {
+            _dragTargetSlotIndex = target;
+        }
+
+        InvalidateVisual();
+    }
+
+    private void AttachDragKeyHandler()
+    {
+        DetachDragKeyHandler();
+        _dragKeyWindow = Window.GetWindow(this);
+        if (_dragKeyWindow is not null)
+        {
+            _dragKeyWindow.PreviewKeyDown += OnDragWindowPreviewKeyDown;
+        }
+    }
+
+    private void DetachDragKeyHandler()
+    {
+        if (_dragKeyWindow is not null)
+        {
+            _dragKeyWindow.PreviewKeyDown -= OnDragWindowPreviewKeyDown;
+            _dragKeyWindow = null;
+        }
+    }
+
+    private void OnDragWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _isSliceDragging)
+        {
+            CancelSliceDrag();
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        if (_isSliceDragging)
+        {
+            CancelSliceDrag();
+        }
+    }
+
+    private void CancelSliceDrag()
+    {
+        var wasActive = _isSliceDragging || _dragTargetSlotIndex >= 0;
+        _dragCandidateSlotIndex = -1;
+        _dragSourceSlotIndex = -1;
+        _dragTargetSlotIndex = -1;
+        _isSliceDragging = false;
+        DetachDragKeyHandler();
+        if (IsMouseCaptured)
+        {
+            ReleaseMouseCapture();
+        }
+
+        if (wasActive)
+        {
+            ClearValue(CursorProperty);
+            InvalidateVisual();
         }
     }
 
@@ -547,6 +726,11 @@ public class CyberOverlayCanvas : FrameworkElement
             return new HitTestResult(HitRegionKind.CenterHub, -1);
         }
 
+        if (hit.Region == HitRegionKind.SearchButton && (!ShowSearchButton || IsDesignMode))
+        {
+            return new HitTestResult(HitRegionKind.CenterHub, -1);
+        }
+
         return hit;
     }
 
@@ -555,7 +739,7 @@ public class CyberOverlayCanvas : FrameworkElement
     private void UpdateHoverFromHit(HitTestResult hit)
     {
         var nextSlot = hit.Region == HitRegionKind.Slice ? hit.SlotIndex : -1;
-        var nextHub = hit.Region is HitRegionKind.BackButton or HitRegionKind.SettingsButton or HitRegionKind.CenterHub
+        var nextHub = hit.Region is HitRegionKind.BackButton or HitRegionKind.SettingsButton or HitRegionKind.SearchButton or HitRegionKind.CenterHub
             ? hit.Region
             : HitRegionKind.None;
 
@@ -588,6 +772,7 @@ public class CyberOverlayCanvas : FrameworkElement
 
         _hoveredHubRegion = HitRegionKind.None;
         _pressedHit = HitTestResult.None;
+        CancelSliceDrag();
         if (changed)
         {
             InvalidateVisual();
@@ -634,6 +819,43 @@ public class CyberOverlayCanvas : FrameworkElement
         }
 
         DrawHub(dc, geom, palette, pixelsPerDip);
+
+        if (IsDesignMode && _isSliceDragging && _dragTargetSlotIndex >= 0)
+        {
+            DrawReorderRing(dc, geom, _dragTargetSlotIndex);
+        }
+    }
+
+    private void DrawReorderRing(DrawingContext dc, LayoutGeometryResult layout, int targetIndex)
+    {
+        SliceGeometry? slice = null;
+        for (var i = 0; i < layout.Slices.Count; i++)
+        {
+            if (layout.Slices[i].Index == targetIndex)
+            {
+                slice = layout.Slices[i];
+                break;
+            }
+        }
+
+        if (slice is null)
+        {
+            return;
+        }
+
+        var ringColor = Color.FromRgb(0x2A, 0xF0, 0xFF);
+        var shape = BuildSliceShapeGeometry(slice, layout.Origin);
+
+        var haloPen = CreatePen(ApplyOpacity(ringColor, 0.26), 7.0);
+        dc.DrawGeometry(null, haloPen, shape);
+
+        var ringPen = new Pen(CreateBrush(ringColor), 2.4)
+        {
+            DashStyle = new DashStyle(new double[] { 3.0, 2.0 }, 0),
+            LineJoin = PenLineJoin.Round
+        };
+        ringPen.Freeze();
+        dc.DrawGeometry(null, ringPen, shape);
     }
 
     private void DrawSlice(
@@ -666,21 +888,21 @@ public class CyberOverlayCanvas : FrameworkElement
                 DrawSimulatedGlow(dc, shapeGeometry, accent, palette.BorderThickness, palette.GlowIntensity, isHovered || isSelected);
             }
 
-            // Glass fill
+            // Glass fill (vertical sheen gradient: lighter translucent top blending into base surface)
             Brush fillBrush;
             if (isEmpty)
             {
                 var emptyAlpha = Math.Clamp(palette.BackgroundOpacity * (isHovered || isSelected ? 0.65 : 0.36), 0.08, 0.85);
-                fillBrush = CreateBrush(ApplyOpacity(palette.Background, emptyAlpha));
+                fillBrush = CreateGlassBrush(palette.Background, emptyAlpha, isHovered || isSelected ? 0.10 : 0.05);
             }
             else if (isHovered || isSelected)
             {
                 var hoverColor = BlendColor(palette.HoverBackground, accent, 0.14);
-                fillBrush = CreateBrush(ApplyOpacity(hoverColor, Math.Clamp(palette.BackgroundOpacity + 0.08, 0.18, 0.98)));
+                fillBrush = CreateGlassBrush(hoverColor, Math.Clamp(palette.BackgroundOpacity + 0.08, 0.18, 0.98), 0.16);
             }
             else
             {
-                fillBrush = CreateBrush(ApplyOpacity(palette.Background, palette.BackgroundOpacity));
+                fillBrush = CreateGlassBrush(palette.Background, palette.BackgroundOpacity, 0.08);
             }
 
             // Crisp border pen
@@ -705,9 +927,14 @@ public class CyberOverlayCanvas : FrameworkElement
 
             dc.DrawGeometry(fillBrush, borderPen, shapeGeometry);
 
-            // Subtle inner top sheen on filled slices
-            if (!isEmpty && isHovered)
+            // Inner neon rim (clipped stroke so only the inside half shows) on hover / selection
+            if (!isEmpty && (isHovered || isSelected))
             {
+                dc.PushClip(shapeGeometry);
+                var rimPen = CreatePen(ApplyOpacity(accent, isSelected ? 0.55 : 0.42), 5.0);
+                dc.DrawGeometry(null, rimPen, shapeGeometry);
+                dc.Pop();
+
                 var innerSheenPen = CreatePen(ApplyOpacity(Colors.White, 0.14), 1.0);
                 dc.DrawGeometry(null, innerSheenPen, shapeGeometry);
             }
@@ -756,8 +983,13 @@ public class CyberOverlayCanvas : FrameworkElement
         var center = new Point(slice.Center.X, slice.Center.Y);
         var iconCenterY = showLabel ? center.Y - (iconSize * 0.25) : center.Y;
 
-        // Draw Bitmap icon or built-in crisp vector fallback
-        var bitmap = !isEmpty && item is not null ? IconResolver?.Invoke(item) : null;
+        // Draw Bitmap icon or built-in crisp vector fallback.
+        // An explicitly chosen VectorIconKey (with no custom raster IconPath) wins over the Shell icon.
+        var preferVector = !isEmpty && item is not null &&
+                           !string.IsNullOrWhiteSpace(item.VectorIconKey) &&
+                           string.IsNullOrWhiteSpace(item.IconPath) &&
+                           BuiltInVectorIcons.TryGetByKey(item.VectorIconKey, out _);
+        var bitmap = !isEmpty && !preferVector && item is not null ? IconResolver?.Invoke(item) : null;
         if (bitmap is not null)
         {
             var iconRect = new Rect(
@@ -772,7 +1004,7 @@ public class CyberOverlayCanvas : FrameworkElement
             var glyph = BuiltInVectorIcons.GetIconForSlice(item);
             var glyphColor = isEmpty
                 ? ApplyOpacity(palette.Text, isHovered || isSelected ? 0.78 : 0.42)
-                : item?.ActionType == ActionType.Submenu
+                : (item?.ActionType == ActionType.Submenu || preferVector)
                     ? accent
                     : (isHovered ? Colors.White : palette.Text);
             DrawVectorIcon24(dc, glyph, new Point(center.X, iconCenterY), iconSize, glyphColor, strokeWidthIn24: isEmpty ? 2.0 : 1.85);
@@ -805,7 +1037,7 @@ public class CyberOverlayCanvas : FrameworkElement
         }
 
         // Subtle digit badge 1-9
-        if (slice.Index is >= 0 and < 9)
+        if (palette.ShowDigitBadges && slice.Index is >= 0 and < 9)
         {
             DrawDigitBadge(dc, slice, nodeW, nodeH, isHovered || isSelected, palette, pixelsPerDip);
         }
@@ -827,7 +1059,14 @@ public class CyberOverlayCanvas : FrameworkElement
         double pixelsPerDip)
     {
         Point badgeCenter;
-        if (slice.EffectiveShape == ItemShape.Sector)
+        if (slice.PolygonVertices.Count >= 3)
+        {
+            if (!TryGetPolygonBadgeCenter(slice, out badgeCenter))
+            {
+                return;
+            }
+        }
+        else if (slice.EffectiveShape == ItemShape.Sector)
         {
             var band = slice.OuterRadiusDip - slice.InnerRadiusDip;
             if (band < 48)
@@ -869,6 +1108,82 @@ public class CyberOverlayCanvas : FrameworkElement
         dc.DrawText(ft, new Point(badgeCenter.X - (ft.Width * 0.5), badgeCenter.Y - (ft.Height * 0.5)));
     }
 
+    private static bool TryGetPolygonBadgeCenter(SliceGeometry slice, out Point badgeCenter)
+    {
+        badgeCenter = default;
+        var verts = slice.PolygonVertices;
+        var minX = double.MaxValue;
+        var maxX = double.MinValue;
+        var minY = double.MaxValue;
+        var maxY = double.MinValue;
+        for (var i = 0; i < verts.Count; i++)
+        {
+            minX = Math.Min(minX, verts[i].X);
+            maxX = Math.Max(maxX, verts[i].X);
+            minY = Math.Min(minY, verts[i].Y);
+            maxY = Math.Max(maxY, verts[i].Y);
+        }
+
+        if (Math.Min(maxX - minX, maxY - minY) < 40.0)
+        {
+            return false;
+        }
+
+        // Pick the top-left-most vertex (prefer top, then left) and pull the badge inward from it.
+        var best = 0;
+        var bestScore = double.MaxValue;
+        for (var i = 0; i < verts.Count; i++)
+        {
+            var score = verts[i].Y + (verts[i].X * 0.35);
+            if (score < bestScore)
+            {
+                bestScore = score;
+                best = i;
+            }
+        }
+
+        var sumX = 0.0;
+        var sumY = 0.0;
+        for (var i = 0; i < verts.Count; i++)
+        {
+            sumX += verts[i].X;
+            sumY += verts[i].Y;
+        }
+
+        var cx = sumX / verts.Count;
+        var cy = sumY / verts.Count;
+        foreach (var factor in new[] { 0.34, 0.42, 0.52 })
+        {
+            var candidate = new Point(
+                verts[best].X + ((cx - verts[best].X) * factor),
+                verts[best].Y + ((cy - verts[best].Y) * factor));
+            if (IsInsidePolygon(verts, candidate))
+            {
+                badgeCenter = candidate;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsInsidePolygon(IReadOnlyList<PointDip> verts, Point p)
+    {
+        var inside = false;
+        for (int i = 0, j = verts.Count - 1; i < verts.Count; j = i++)
+        {
+            var a = verts[i];
+            var b = verts[j];
+            if (((a.Y > p.Y) != (b.Y > p.Y)) &&
+                (p.X < ((b.X - a.X) * (p.Y - a.Y) / (b.Y - a.Y)) + a.X))
+            {
+                inside = !inside;
+            }
+        }
+
+        return inside;
+    }
+
     private static void DrawSubmenuChevron(
         DrawingContext dc,
         SliceGeometry slice,
@@ -897,6 +1212,10 @@ public class CyberOverlayCanvas : FrameworkElement
             chevronCenter = new Point(
                 slice.Center.X + (nodeW * 0.35),
                 slice.Center.Y);
+            if (slice.PolygonVertices.Count >= 3 && !IsInsidePolygon(slice.PolygonVertices, new Point(chevronCenter.X + 7.0, chevronCenter.Y)))
+            {
+                return;
+            }
         }
 
         DrawVectorIcon24(dc, BuiltInVectorIcons.ChevronRight, chevronCenter, 11.0, ApplyOpacity(accent, 0.90), strokeWidthIn24: 2.3);
@@ -913,7 +1232,10 @@ public class CyberOverlayCanvas : FrameworkElement
         var hubFillColor = hubHovered
             ? BlendColor(palette.HoverBackground, palette.Accent, 0.10)
             : BlendColor(palette.Background, Colors.Black, 0.16);
-        var hubFill = CreateBrush(ApplyOpacity(hubFillColor, Math.Clamp(palette.BackgroundOpacity + 0.06, 0.25, 0.98)));
+        var hubFill = CreateGlassBrush(
+            hubFillColor,
+            Math.Clamp(palette.BackgroundOpacity + 0.06, 0.25, 0.98),
+            hubHovered ? 0.16 : 0.09);
         var hubPen = CreatePen(ApplyOpacity(palette.Accent, hubHovered ? 0.95 : 0.65), Math.Max(1.2, palette.BorderThickness));
 
         Geometry hubShape;
@@ -934,6 +1256,26 @@ public class CyberOverlayCanvas : FrameworkElement
             {
                 var innerRingPen = CreatePen(ApplyOpacity(palette.Accent, 0.22), 1.0);
                 dc.DrawEllipse(null, innerRingPen, center, hub.RadiusDip - 4.0, hub.RadiusDip - 4.0);
+            }
+
+            DrawCircularHubText(dc, hub, palette, pixelsPerDip);
+        }
+        else if (hub.PolygonVertices.Count >= 3)
+        {
+            hubShape = BuildRoundedPolygonGeometry(hub.PolygonVertices, hub.CornerRadiusDip);
+
+            if (palette.GlowIntensity > 0.01)
+            {
+                DrawSimulatedGlow(dc, hubShape, palette.Accent, palette.BorderThickness, palette.GlowIntensity, hubHovered);
+            }
+
+            dc.DrawGeometry(hubFill, hubPen, hubShape);
+
+            if (hubHovered)
+            {
+                dc.PushClip(hubShape);
+                dc.DrawGeometry(null, CreatePen(ApplyOpacity(palette.Accent, 0.30), 5.0), hubShape);
+                dc.Pop();
             }
 
             DrawCircularHubText(dc, hub, palette, pixelsPerDip);
@@ -975,7 +1317,21 @@ public class CyberOverlayCanvas : FrameworkElement
                 _hoveredHubRegion == HitRegionKind.SettingsButton,
                 palette);
         }
+
+        // Interactive Search 🔍 button
+        if (HasVisibleSearchButton(hub))
+        {
+            DrawChromeButton(
+                dc,
+                hub.SearchButtonBounds,
+                BuiltInVectorIcons.SearchGlass,
+                _hoveredHubRegion == HitRegionKind.SearchButton,
+                palette);
+        }
     }
+
+    private bool HasVisibleSearchButton(HubGeometry hub) =>
+        ShowSearchButton && hub.SearchButtonBounds.Width > 4 && hub.SearchButtonBounds.Height > 4;
 
     private void DrawCircularHubText(
         DrawingContext dc,
@@ -989,6 +1345,10 @@ public class CyberOverlayCanvas : FrameworkElement
 
         // Position text to avoid overlapping BackButtonBounds / SettingsButtonBounds
         var buttonsCenterY = (hub.BackButtonBounds.CenterY + hub.SettingsButtonBounds.CenterY) * 0.5;
+        if (HasVisibleSearchButton(hub))
+        {
+            buttonsCenterY = (hub.BackButtonBounds.CenterY + hub.SettingsButtonBounds.CenterY + hub.SearchButtonBounds.CenterY) / 3.0;
+        }
         var buttonsInLowerHalf = buttonsCenterY > hub.Center.Y + 4.0;
         var buttonsInUpperHalf = buttonsCenterY < hub.Center.Y - 4.0;
 
@@ -1175,6 +1535,12 @@ public class CyberOverlayCanvas : FrameworkElement
 
     private static Geometry BuildSliceShapeGeometry(SliceGeometry slice, PointDip origin)
     {
+        // Adaptive polygon tiles (triangles, squares, pentagons, hexagons, trapezoids ...)
+        if (slice.PolygonVertices.Count >= 3)
+        {
+            return BuildRoundedPolygonGeometry(slice.PolygonVertices, slice.CornerRadiusDip);
+        }
+
         switch (slice.EffectiveShape)
         {
             case ItemShape.Sector:
@@ -1231,6 +1597,96 @@ public class CyberOverlayCanvas : FrameworkElement
                 return g;
             }
         }
+    }
+
+    /// <summary>
+    /// Builds a closed polygon whose corners are softened with quadratic-Bezier fillets.
+    /// Fillet radius is capped at 42% of the shorter adjacent edge so neighbouring fillets never overlap;
+    /// radii &lt;= 0.25 DIP produce razor-sharp corners.
+    /// </summary>
+    public static Geometry BuildRoundedPolygonGeometry(IReadOnlyList<PointDip> vertices, double cornerRadiusDip)
+    {
+        var n = vertices?.Count ?? 0;
+        if (vertices is null || n < 3)
+        {
+            return System.Windows.Media.Geometry.Empty;
+        }
+
+        var starts = new Point[n];
+        var ends = new Point[n];
+        var corners = new Point[n];
+        var rounded = new bool[n];
+        var radius = double.IsFinite(cornerRadiusDip) ? Math.Max(0.0, cornerRadiusDip) : 0.0;
+
+        for (var i = 0; i < n; i++)
+        {
+            var prev = vertices[(i + n - 1) % n];
+            var cur = vertices[i];
+            var next = vertices[(i + 1) % n];
+            corners[i] = new Point(cur.X, cur.Y);
+
+            var vpx = prev.X - cur.X;
+            var vpy = prev.Y - cur.Y;
+            var vnx = next.X - cur.X;
+            var vny = next.Y - cur.Y;
+            var lenPrev = Math.Sqrt((vpx * vpx) + (vpy * vpy));
+            var lenNext = Math.Sqrt((vnx * vnx) + (vny * vny));
+
+            var r = Math.Min(radius, Math.Min(lenPrev, lenNext) * 0.42);
+            if (r <= 0.25 || lenPrev < 1e-6 || lenNext < 1e-6)
+            {
+                starts[i] = corners[i];
+                ends[i] = corners[i];
+                continue;
+            }
+
+            rounded[i] = true;
+            starts[i] = new Point(cur.X + (vpx / lenPrev * r), cur.Y + (vpy / lenPrev * r));
+            ends[i] = new Point(cur.X + (vnx / lenNext * r), cur.Y + (vny / lenNext * r));
+        }
+
+        var stream = new StreamGeometry();
+        using (var ctx = stream.Open())
+        {
+            // Begin where corner 0 ends so the closing segment finishes with corner 0's fillet.
+            ctx.BeginFigure(rounded[0] ? ends[0] : corners[0], isFilled: true, isClosed: true);
+            for (var i = 1; i < n; i++)
+            {
+                if (rounded[i])
+                {
+                    ctx.LineTo(starts[i], true, false);
+                    ctx.QuadraticBezierTo(corners[i], ends[i], true, false);
+                }
+                else
+                {
+                    ctx.LineTo(corners[i], true, false);
+                }
+            }
+
+            if (rounded[0])
+            {
+                ctx.LineTo(starts[0], true, false);
+                ctx.QuadraticBezierTo(corners[0], ends[0], true, false);
+            }
+        }
+
+        stream.Freeze();
+        return stream;
+    }
+
+    private static Brush CreateGlassBrush(Color baseColor, double alpha, double sheen)
+    {
+        var top = ApplyOpacity(BlendColor(baseColor, Colors.White, sheen), Math.Min(1.0, alpha + 0.07));
+        var mid = ApplyOpacity(baseColor, alpha);
+        var bottom = ApplyOpacity(BlendColor(baseColor, Colors.Black, 0.06), alpha);
+        var brush = new LinearGradientBrush(new GradientStopCollection
+        {
+            new GradientStop(top, 0.0),
+            new GradientStop(mid, 0.55),
+            new GradientStop(bottom, 1.0)
+        }, new Point(0.5, 0.0), new Point(0.5, 1.0));
+        brush.Freeze();
+        return brush;
     }
 
     private static Geometry BuildAnnularSectorGeometry(
@@ -1466,7 +1922,8 @@ public class CyberOverlayCanvas : FrameworkElement
         double BorderThickness,
         double FontSize,
         LabelMode LabelMode,
-        Typeface Typeface)
+        Typeface Typeface,
+        bool ShowDigitBadges)
     {
         public static ThemePalette FromConfig(ThemeConfig theme)
         {
@@ -1487,7 +1944,8 @@ public class CyberOverlayCanvas : FrameworkElement
                 BorderThickness: Math.Clamp(theme.BorderThicknessDip, 0.0, 6.0),
                 FontSize: Math.Clamp(theme.FontSizeDip, 9.0, 22.0),
                 LabelMode: theme.LabelMode,
-                Typeface: typeface);
+                Typeface: typeface,
+                ShowDigitBadges: theme.ShowDigitBadges);
         }
     }
 }

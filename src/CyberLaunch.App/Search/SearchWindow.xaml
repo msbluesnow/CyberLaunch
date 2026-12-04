@@ -1,0 +1,287 @@
+<Window x:Class="CyberLaunch.App.Search.SearchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sys="clr-namespace:System;assembly=System.Runtime"
+        xmlns:controls="clr-namespace:CyberLaunch.App.Overlay.Controls"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        Topmost="True"
+        ResizeMode="NoResize"
+        Width="620"
+        SizeToContent="Height"
+        MaxHeight="560"
+        ShowActivated="True"
+        WindowStartupLocation="Manual"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
+    <Window.Resources>
+        <!-- Theme resources: overwritten live from AppConfig.Theme by SearchWindow.ApplyTheme -->
+        <SolidColorBrush x:Key="Search.SurfaceBrush" Color="#F00E1420"/>
+        <SolidColorBrush x:Key="Search.BorderBrush" Color="#C000E5FF"/>
+        <SolidColorBrush x:Key="Search.GlowBrush" Color="#2800E5FF"/>
+        <SolidColorBrush x:Key="Search.AccentBrush" Color="#00E5FF"/>
+        <SolidColorBrush x:Key="Search.TextBrush" Color="#F1F5F9"/>
+        <SolidColorBrush x:Key="Search.DimTextBrush" Color="#9AA6B6"/>
+        <SolidColorBrush x:Key="Search.RowSelectedBrush" Color="#2900E5FF"/>
+        <SolidColorBrush x:Key="Search.RowHoverBrush" Color="#1400E5FF"/>
+        <SolidColorBrush x:Key="Search.DividerBrush" Color="#18FFFFFF"/>
+        <sys:Double x:Key="Search.InputFontSize">18</sys:Double>
+        <sys:Double x:Key="Search.TitleFontSize">13.5</sys:Double>
+        <sys:Double x:Key="Search.SubFontSize">11</sys:Double>
+        <sys:Double x:Key="Search.SmallFontSize">10.5</sys:Double>
+        <sys:Double x:Key="Search.HintFontSize">12.5</sys:Double>
+
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <Style x:Key="SearchQueryBoxStyle" TargetType="TextBox">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource Search.TextBrush}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource Search.AccentBrush}"/>
+            <Setter Property="SelectionBrush" Value="{DynamicResource Search.AccentBrush}"/>
+            <Setter Property="FontSize" Value="{DynamicResource Search.InputFontSize}"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Hidden"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SearchPinButtonStyle" TargetType="Button">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Width" Value="26"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Foreground" Value="{DynamicResource Search.AccentBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="8" Background="Transparent"
+                                BorderBrush="{DynamicResource Search.AccentBrush}" BorderThickness="1" Opacity="0.55">
+                            <Path Data="M 5,0 L 5,10 M 0,5 L 10,5"
+                                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.8"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="1"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Search.RowSelectedBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Search.GlowBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SearchResultItemStyle" TargetType="ListBoxItem">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <EventSetter Event="PreviewMouseLeftButtonUp" Handler="OnResultMouseUp"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd" CornerRadius="10" Background="Transparent" Padding="10,7">
+                            <Grid>
+                                <Border x:Name="Bar" Width="3" CornerRadius="2" HorizontalAlignment="Left"
+                                        Margin="-10,2,0,2" Background="{DynamicResource Search.AccentBrush}"
+                                        Visibility="Collapsed"/>
+                                <ContentPresenter/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Search.RowHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Search.RowSelectedBrush}"/>
+                                <Setter TargetName="Bar" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <!-- Outer border = faint neon halo; inner border = glass surface -->
+    <Border x:Name="Halo" Margin="10" CornerRadius="18" BorderThickness="3"
+            BorderBrush="{DynamicResource Search.GlowBrush}">
+        <Border x:Name="Root" CornerRadius="15" BorderThickness="1.25"
+                Background="{DynamicResource Search.SurfaceBrush}"
+                BorderBrush="{DynamicResource Search.BorderBrush}"
+                TextElement.Foreground="{DynamicResource Search.TextBrush}"
+                ClipToBounds="True">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Input row -->
+                <Grid Grid.Row="0" Margin="18,14,16,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Viewbox Grid.Column="0" Width="20" Height="20" Margin="0,0,12,0" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{x:Static controls:BuiltInVectorIcons.SearchGlass}"
+                                  Stroke="{DynamicResource Search.AccentBrush}" StrokeThickness="2"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                        </Canvas>
+                    </Viewbox>
+
+                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                        <TextBox x:Name="QueryBox"
+                                 Style="{StaticResource SearchQueryBoxStyle}"
+                                 Text="{Binding Query, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"
+                                 MaxLength="256"
+                                 SpellCheck.IsEnabled="False"/>
+                        <TextBlock Text="{Binding PlaceholderText}"
+                                   IsHitTestVisible="False"
+                                   Foreground="{DynamicResource Search.DimTextBrush}"
+                                   FontSize="{DynamicResource Search.HintFontSize}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=QueryBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+
+                    <Border Grid.Column="2" Margin="12,0,0,0" Padding="9,3" CornerRadius="9"
+                            BorderThickness="1" VerticalAlignment="Center"
+                            Background="{Binding ModeBackground}" BorderBrush="{Binding ModeBrush}">
+                        <TextBlock Text="{Binding ModeText}" Foreground="{Binding ModeBrush}"
+                                   FontSize="{DynamicResource Search.SmallFontSize}" FontWeight="SemiBold"/>
+                    </Border>
+
+                    <Border Grid.Column="3" Margin="8,0,0,0" Padding="8,3" CornerRadius="9"
+                            VerticalAlignment="Center" Background="#14FFFFFF"
+                            Visibility="{Binding ShowPrefixHint, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{Binding PrefixHintText}"
+                                   Foreground="{DynamicResource Search.DimTextBrush}"
+                                   FontSize="{DynamicResource Search.SmallFontSize}"/>
+                    </Border>
+                </Grid>
+
+                <Border Grid.Row="1" Height="1" Background="{DynamicResource Search.DividerBrush}"/>
+
+                <!-- Results / hint -->
+                <Grid Grid.Row="2">
+                    <ListBox x:Name="ResultsList"
+                             ItemsSource="{Binding Results}"
+                             SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}"
+                             Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}"
+                             Background="Transparent" BorderThickness="0"
+                             Margin="8,6" MaxHeight="360"
+                             Focusable="False"
+                             ItemContainerStyle="{StaticResource SearchResultItemStyle}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             VirtualizingPanel.IsVirtualizing="True">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="24"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <Image Grid.Column="0" Width="24" Height="24" Source="{Binding Icon}"
+                                           RenderOptions.BitmapScalingMode="HighQuality"
+                                           Visibility="{Binding HasRasterIcon, Converter={StaticResource BoolToVis}}"/>
+                                    <Viewbox Grid.Column="0" Width="22" Height="22"
+                                             Visibility="{Binding HasVectorIcon, Converter={StaticResource BoolToVis}}">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{Binding VectorIcon}"
+                                                  Stroke="{DynamicResource Search.AccentBrush}" StrokeThickness="1.8"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+
+                                    <StackPanel Grid.Column="1" Margin="12,0,10,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold"
+                                                   FontSize="{DynamicResource Search.TitleFontSize}"
+                                                   Foreground="{DynamicResource Search.TextBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Subtitle}" ToolTip="{Binding Subtitle}"
+                                                   FontSize="{DynamicResource Search.SubFontSize}"
+                                                   Foreground="{DynamicResource Search.DimTextBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}"/>
+                                    </StackPanel>
+
+                                    <Border Grid.Column="2" Padding="7,2" CornerRadius="7" VerticalAlignment="Center"
+                                            Background="{Binding KindBackground}">
+                                        <TextBlock Text="{Binding KindText}" Foreground="{Binding KindBrush}"
+                                                   FontSize="{DynamicResource Search.SmallFontSize}" FontWeight="SemiBold"/>
+                                    </Border>
+
+                                    <Button Grid.Column="3" Margin="8,0,0,0"
+                                            Style="{StaticResource SearchPinButtonStyle}"
+                                            ToolTip="{Binding PinTooltip}"
+                                            Visibility="{Binding CanPin, Converter={StaticResource BoolToVis}}"
+                                            Click="OnPinClick"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock Text="{Binding HintText}" TextWrapping="Wrap" TextAlignment="Center"
+                               Margin="24,22" FontSize="{DynamicResource Search.HintFontSize}"
+                               Foreground="{DynamicResource Search.DimTextBrush}"
+                               Visibility="{Binding ShowEmptyHint, Converter={StaticResource BoolToVis}}"/>
+
+                    <!-- Inline toast -->
+                    <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,10"
+                            Padding="14,6" CornerRadius="12" IsHitTestVisible="False"
+                            Background="{DynamicResource Search.SurfaceBrush}"
+                            BorderBrush="{DynamicResource Search.AccentBrush}" BorderThickness="1"
+                            Visibility="{Binding HasToast, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{Binding ToastText}" Foreground="{DynamicResource Search.AccentBrush}"
+                                   FontSize="{DynamicResource Search.SubFontSize}" FontWeight="SemiBold"/>
+                    </Border>
+                </Grid>
+
+                <!-- Shortcut footer -->
+                <Border Grid.Row="3" BorderThickness="0,1,0,0" Padding="18,7"
+                        BorderBrush="{DynamicResource Search.DividerBrush}" Background="#0A000000">
+                    <TextBlock Text="{Binding FooterText}"
+                               FontSize="{DynamicResource Search.SmallFontSize}"
+                               Foreground="{DynamicResource Search.DimTextBrush}"
+                               TextTrimming="CharacterEllipsis"/>
+                </Border>
+            </Grid>
+        </Border>
+    </Border>
+</Window>
