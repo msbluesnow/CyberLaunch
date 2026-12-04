@@ -115,12 +115,14 @@ public sealed class MenuSession
         {
             if (slotIndex < 0 || slotIndex >= CurrentSlices.Count)
             {
+                ResetToRoot(root);
                 return false;
             }
 
             var item = CurrentSlices[slotIndex];
             if (item.ActionType != ActionType.Submenu)
             {
+                ResetToRoot(root);
                 return false;
             }
 
