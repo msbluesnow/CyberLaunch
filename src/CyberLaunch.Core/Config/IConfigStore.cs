@@ -17,15 +17,19 @@ public interface IConfigStore
 
 public static class ConfigValidator
 {
-    public const int MinSlices = 4;
+    public const int MinSlices = 3;
     public const int MaxSlices = 12;
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
     public const int MaxCustomHotkeys = 16;
+    public const int MinSearchResults = 4;
+    public const int MaxSearchResults = 15;
+    public const string DefaultFileSearchPrefix = "/";
 
     public static AppConfig Normalize(AppConfig? config) => Normalize(config, loc: null);
 
     /// <summary>
-    /// Normalizes and migrates a configuration in place (v2 -> v3), clamping all numeric bounds.
+    /// Normalizes and migrates a configuration in place (v2/v3 -> v4), clamping all numeric bounds and mapping legacy
+    /// layout modes (RadialWheel / EdgeArc / EdgeBar) onto <see cref="LayoutMode.CircularWheel"/>.
     /// When <paramref name="loc"/> is supplied, placeholder labels for empty/untitled slots are localized;
     /// otherwise clean English defaults are used.
     /// </summary>
@@ -35,6 +39,7 @@ public static class ConfigValidator
         result.SchemaVersion = CurrentSchemaVersion;
         result.UiLanguage = string.IsNullOrWhiteSpace(result.UiLanguage) ? "auto" : result.UiLanguage.Trim();
         result.Activation ??= new ActivationConfig();
+        result.Search ??= new SearchConfig();
         result.Display ??= new DisplayConfig();
         result.Layout ??= new LayoutConfig();
         result.Theme ??= new ThemeConfig();
@@ -45,6 +50,7 @@ public static class ConfigValidator
 
         result.Activation.HoverDwellMs = Math.Clamp(result.Activation.HoverDwellMs, 0, 2000);
         NormalizeHotkeys(result.Activation);
+        NormalizeSearch(result.Search);
         NormalizeDisplay(result.Display);
 
         NormalizeLayout(result.Layout);
@@ -75,11 +81,34 @@ public static class ConfigValidator
     /// </summary>
     private static void NormalizeHotkeys(ActivationConfig activation)
     {
-        var source = activation.CustomHotkeys ?? [];
-        var legacy = activation.FallbackHotkey;
+        activation.CustomHotkeys = CanonicalizeHotkeys(activation.CustomHotkeys, activation.FallbackHotkey);
+        activation.FallbackHotkey = string.Empty;
+    }
 
+    /// <summary>
+    /// Canonicalizes/deduplicates search hotkeys, constrains the file-search prefix to "/" or " " and clamps MaxResults.
+    /// </summary>
+    private static void NormalizeSearch(SearchConfig search)
+    {
+        search.Hotkeys = CanonicalizeHotkeys(search.Hotkeys, extra: null);
+
+        var prefix = search.FileSearchPrefix;
+        search.FileSearchPrefix = prefix switch
+        {
+            " " => " ",
+            null or "" => DefaultFileSearchPrefix,
+            _ when prefix.Trim() == "/" => "/",
+            _ when prefix.Length > 0 && string.IsNullOrWhiteSpace(prefix) => " ",
+            _ => DefaultFileSearchPrefix
+        };
+
+        search.MaxResults = Math.Clamp(search.MaxResults, MinSearchResults, MaxSearchResults);
+    }
+
+    private static List<string> CanonicalizeHotkeys(IEnumerable<string>? source, string? extra)
+    {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var normalized = new List<string>(source.Count + 1);
+        var normalized = new List<string>();
 
         void AddHotkey(string? text)
         {
@@ -94,19 +123,22 @@ public static class ConfigValidator
             }
         }
 
-        foreach (var hotkey in source)
+        foreach (var hotkey in source ?? [])
         {
             AddHotkey(hotkey);
         }
 
-        if (!string.IsNullOrWhiteSpace(legacy))
+        if (!string.IsNullOrWhiteSpace(extra))
         {
-            AddHotkey(legacy);
+            AddHotkey(extra);
         }
 
-        activation.CustomHotkeys = normalized;
-        activation.FallbackHotkey = string.Empty;
+        return normalized;
     }
+
+    /// <summary>Maps legacy v1–v3 layout modes onto the two v4 primary modes.</summary>
+    public static LayoutMode NormalizeLayoutMode(LayoutMode mode) =>
+        mode == LayoutMode.AdaptivePolygon ? LayoutMode.AdaptivePolygon : LayoutMode.CircularWheel;
 
     private static void NormalizeDisplay(DisplayConfig display)
     {
@@ -120,13 +152,14 @@ public static class ConfigValidator
 
     private static void NormalizeLayout(LayoutConfig layout)
     {
-        layout.OuterRadiusDip = ClampFinite(layout.OuterRadiusDip, 120, 320, 188);
-        layout.InnerRadiusDip = ClampFinite(layout.InnerRadiusDip, 28, Math.Min(96, layout.OuterRadiusDip - 24), 50);
+        layout.Mode = NormalizeLayoutMode(layout.Mode);
+        layout.OuterRadiusDip = ClampFinite(layout.OuterRadiusDip, 120, 320, 190);
+        layout.InnerRadiusDip = ClampFinite(layout.InnerRadiusDip, 36, Math.Min(96, layout.OuterRadiusDip - 32), 52);
         layout.NodeSizeDip = ClampFinite(layout.NodeSizeDip, 40, 104, 64);
-        layout.ItemGapDip = ClampFinite(layout.ItemGapDip, 0, 32, 10);
+        layout.ItemGapDip = ClampFinite(layout.ItemGapDip, 0, 24, 8);
         layout.AngularGapDeg = ClampFinite(layout.AngularGapDeg, 0, 14, 4.0);
-        layout.CornerRadiusDip = ClampFinite(layout.CornerRadiusDip, 0, 32, 14);
-        layout.StartAngleOffsetDeg = double.IsFinite(layout.StartAngleOffsetDeg) ? layout.StartAngleOffsetDeg : 0;
+        layout.CornerRadiusDip = ClampFinite(layout.CornerRadiusDip, 0, 24, 10);
+        layout.StartAngleOffsetDeg = ClampFinite(layout.StartAngleOffsetDeg, -180, 180, 0);
         layout.EdgeOffsetDip = ClampFinite(layout.EdgeOffsetDip, 0, 48, 16);
         layout.ArcSweepDeg = ClampFinite(layout.ArcSweepDeg, 90, 200, 160);
         layout.ActivePresetName = string.IsNullOrWhiteSpace(layout.ActivePresetName) ? "Custom" : layout.ActivePresetName;
@@ -186,6 +219,8 @@ public static class ConfigValidator
         slice.Target ??= string.Empty;
         slice.Arguments ??= string.Empty;
         slice.WorkingDirectory ??= string.Empty;
+        slice.VectorIconKey = string.IsNullOrWhiteSpace(slice.VectorIconKey) ? null : slice.VectorIconKey.Trim();
+        slice.AccentOverride = string.IsNullOrWhiteSpace(slice.AccentOverride) ? null : slice.AccentOverride.Trim();
 
         if (slice.ActionType == ActionType.Empty)
         {
@@ -195,6 +230,8 @@ public static class ConfigValidator
             slice.Target = string.Empty;
             slice.Arguments = string.Empty;
             slice.WorkingDirectory = string.Empty;
+            slice.VectorIconKey = null;
+            slice.AccentOverride = null;
             slice.Children = null;
             return;
         }

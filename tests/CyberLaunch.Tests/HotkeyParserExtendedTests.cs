@@ -156,7 +156,7 @@ public sealed class HotkeyParserExtendedTests
 
         var normalized = ConfigValidator.Normalize(config);
 
-        Assert.Equal(3, normalized.SchemaVersion);
+        Assert.Equal(4, normalized.SchemaVersion);
         Assert.Equal("auto", normalized.UiLanguage);
         Assert.Equal(string.Empty, normalized.Activation.FallbackHotkey);
         Assert.Equal(new[] { "Ctrl+Shift+F1", "Alt+Space" }, normalized.Activation.CustomHotkeys);
@@ -187,12 +187,12 @@ public sealed class HotkeyParserExtendedTests
         var parsed = System.Text.Json.JsonSerializer.Deserialize<AppConfig>(v2Json, ConfigJsonOptions.Default);
         var normalized = ConfigValidator.Normalize(parsed);
 
-        Assert.Equal(3, normalized.SchemaVersion);
+        Assert.Equal(4, normalized.SchemaVersion);
         Assert.Equal("auto", normalized.UiLanguage);
         Assert.Equal(new[] { "Ctrl+Alt+K" }, normalized.Activation.CustomHotkeys);
         Assert.True(normalized.Display.DisableAllAnimations);
         Assert.True(normalized.Display.ReducedMotion);
-        Assert.Equal(4, normalized.RootMenu.Slices.Count);
+        Assert.Equal(3, normalized.RootMenu.Slices.Count);
         Assert.All(normalized.RootMenu.Slices, s => Assert.Equal("+ Add", s.Label));
 
         var json = System.Text.Json.JsonSerializer.Serialize(normalized, ConfigJsonOptions.Default);
@@ -200,7 +200,7 @@ public sealed class HotkeyParserExtendedTests
         var roundTrip = ConfigValidator.Normalize(System.Text.Json.JsonSerializer.Deserialize<AppConfig>(json, ConfigJsonOptions.Default));
         Assert.Equal(new[] { "Ctrl+Alt+K" }, roundTrip.Activation.CustomHotkeys);
         Assert.Equal(string.Empty, roundTrip.Activation.FallbackHotkey);
-        Assert.Contains("\"schemaVersion\": 3", json);
+        Assert.Contains("\"schemaVersion\": 4", json);
     }
 
     [Fact]
@@ -227,6 +227,6 @@ public sealed class HotkeyParserExtendedTests
 
         Assert.Equal("Untitled", normalized.RootMenu.Slices[0].Label);
         Assert.Equal("Untitled", normalized.RootMenu.Slices[1].Children![0].Label);
-        Assert.Equal("+ Add", normalized.RootMenu.Slices[3].Label);
+        Assert.Equal("+ Add", normalized.RootMenu.Slices[2].Label);
     }
 }
