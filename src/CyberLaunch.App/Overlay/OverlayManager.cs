@@ -57,6 +57,7 @@ public sealed class OverlayManager : IDisposable
     }
 
     public event EventHandler<OpenSettingsRequestedEventArgs>? OpenSettingsRequested;
+    public event EventHandler? SearchRequested;
     public event EventHandler<ActionExecutionResult>? ActionInvoked;
     public event EventHandler<ActionFailedEventArgs>? ActionFailed;
 
@@ -396,6 +397,7 @@ public sealed class OverlayManager : IDisposable
 
         var canvas = window.Canvas;
         canvas.IsDesignMode = false;
+        canvas.ShowSearchButton = config.Search.Enabled;
         canvas.DisableAllAnimations = config.Display.DisableAllAnimations;
         canvas.MenuNode = ViewModel.CurrentMenuNode;
         canvas.Breadcrumbs = ViewModel.Breadcrumbs;
@@ -435,6 +437,8 @@ public sealed class OverlayManager : IDisposable
         win.Canvas.CenterHubClicked += OnCanvasCenterHubClicked;
         win.Canvas.BackRequested += OnCanvasBackRequested;
         win.Canvas.SettingsRequested += OnCanvasSettingsRequested;
+        win.Canvas.SearchRequested += OnCanvasSearchRequested;
+        win.Canvas.EditSlotRequested += OnCanvasEditSlotRequested;
         win.Canvas.DismissRequested += OnCanvasDismissRequested;
 
         win.DigitInvoked += OnWindowDigitInvoked;
@@ -451,6 +455,8 @@ public sealed class OverlayManager : IDisposable
         win.Canvas.CenterHubClicked -= OnCanvasCenterHubClicked;
         win.Canvas.BackRequested -= OnCanvasBackRequested;
         win.Canvas.SettingsRequested -= OnCanvasSettingsRequested;
+        win.Canvas.SearchRequested -= OnCanvasSearchRequested;
+        win.Canvas.EditSlotRequested -= OnCanvasEditSlotRequested;
         win.Canvas.DismissRequested -= OnCanvasDismissRequested;
 
         win.DigitInvoked -= OnWindowDigitInvoked;
@@ -532,12 +538,28 @@ public sealed class OverlayManager : IDisposable
         }
     }
 
-    private void OnCanvasSlotInvoked(object? sender, SlotIndexEventArgs e) => ViewModel.InvokeSlot(e.SlotIndex);
+    private void OnCanvasSlotInvoked(object? sender, SlotIndexEventArgs e) => ViewModel.InvokeSlot(e.SlotIndex, e.RunAsAdmin);
     private void OnCanvasEmptySlotInvoked(object? sender, SlotIndexEventArgs e) => ViewModel.InvokeSlot(e.SlotIndex);
     private void OnCanvasCenterHubClicked(object? sender, EventArgs e) => ViewModel.HandleCenterHubClick();
     private void OnCanvasBackRequested(object? sender, EventArgs e) => ViewModel.GoBack();
     private void OnCanvasSettingsRequested(object? sender, EventArgs e) => ViewModel.RequestOpenSettings();
     private void OnCanvasDismissRequested(object? sender, EventArgs e) => Hide();
+
+    private void OnCanvasEditSlotRequested(object? sender, SlotIndexEventArgs e) => ViewModel.RequestEditSlot(e.SlotIndex);
+
+    private void OnCanvasSearchRequested(object? sender, EventArgs e)
+    {
+        Hide();
+
+        // Defer so the overlay's mouse-up fully unwinds before the search palette takes focus.
+        _dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (!_disposed)
+            {
+                SearchRequested?.Invoke(this, EventArgs.Empty);
+            }
+        });
+    }
 
     private void OnWindowDigitInvoked(object? sender, int digit) => ViewModel.InvokeDigit(digit);
     private void OnWindowEscapePressed(object? sender, EventArgs e) => Hide();

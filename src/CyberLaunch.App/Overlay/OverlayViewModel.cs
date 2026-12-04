@@ -106,16 +106,24 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
         RaiseAllChanged();
     }
 
-    public void InvokeSlot(int slotIndex)
+    public void InvokeSlot(int slotIndex, bool runAsAdmin = false)
     {
         var result = _session.SelectIndex(slotIndex);
-        HandleSelectionResult(result);
+        HandleSelectionResult(result, runAsAdmin);
     }
 
     public void InvokeDigit(int digit)
     {
         var result = _session.SelectDigit(digit);
         HandleSelectionResult(result);
+    }
+
+    /// <summary>Opens Studio on the given slot of the current menu (Ctrl+Click / Middle Click quick action).</summary>
+    public void RequestEditSlot(int slotIndex)
+    {
+        var path = _session.GetCurrentMenuPath();
+        DismissRequested?.Invoke(this, EventArgs.Empty);
+        OpenSettingsRequested?.Invoke(this, new OpenSettingsRequestedEventArgs(path, slotIndex));
     }
 
     public bool GoBack()
@@ -152,13 +160,13 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
 
     public void RequestDismiss() => DismissRequested?.Invoke(this, EventArgs.Empty);
 
-    private void HandleSelectionResult(SelectionResult result)
+    private void HandleSelectionResult(SelectionResult result, bool runAsAdmin = false)
     {
         switch (result.Outcome)
         {
             case SelectionOutcome.ExecuteAction when result.Item is not null:
                 DismissRequested?.Invoke(this, EventArgs.Empty);
-                var execResult = ExecuteSafe(result.Item);
+                var execResult = ExecuteSafe(result.Item, runAsAdmin);
                 ActionInvoked?.Invoke(this, execResult);
                 if (!execResult.Success)
                 {
@@ -184,11 +192,11 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
         }
     }
 
-    private ActionExecutionResult ExecuteSafe(SliceItem item)
+    private ActionExecutionResult ExecuteSafe(SliceItem item, bool runAsAdmin = false)
     {
         try
         {
-            var result = _shellLauncher.Execute(item);
+            var result = runAsAdmin ? _shellLauncher.Execute(item, true) : _shellLauncher.Execute(item);
             if (!result.Success)
             {
                 _logger?.Warn($"Action '{item.Label}' ({item.ActionType}) failed: {result.ErrorMessage}");

@@ -1,0 +1,682 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Media;
+using System.Windows.Threading;
+using CyberLaunch.App.Localization;
+using CyberLaunch.App.Overlay.Controls;
+using CyberLaunch.Core.Config;
+using CyberLaunch.Core.Diagnostics;
+using CyberLaunch.Core.Search;
+
+namespace CyberLaunch.App.Search;
+
+public enum SearchActivationMode
+{
+    Launch,
+    RunAsAdmin,
+    OpenContainingFolder
+}
+
+public enum SearchPinOutcome
+{
+    /// <summary>Nobody handled the request (default) or the pin failed — no toast is shown.</summary>
+    Failed,
+    Pinned,
+    WheelFull
+}
+
+public sealed class SearchActivationEventArgs : EventArgs
+{
+    public SearchActivationEventArgs(SearchResultItem result, SearchActivationMode mode)
+    {
+        Result = result;
+        Mode = mode;
+    }
+
+    public SearchResultItem Result { get; }
+    public SearchActivationMode Mode { get; }
+}
+
+public sealed class SearchPinRequestedEventArgs : EventArgs
+{
+    public SearchPinRequestedEventArgs(SearchResultItem result)
+    {
+        Result = result;
+        Slice = result.ToSliceItem();
+    }
+
+    public SearchResultItem Result { get; }
+
+    /// <summary>Ready-to-insert wheel slice built from the result.</summary>
+    public SliceItem Slice { get; }
+
+    /// <summary>The handler sets this so the palette can show a confirmation toast.</summary>
+    public SearchPinOutcome Outcome { get; set; } = SearchPinOutcome.Failed;
+}
+
+/// <summary>Immutable, thread-safe row model (icons are frozen) built off the UI thread.</summary>
+public sealed class SearchResultRow
+{
+    public SearchResultRow(
+        SearchResultItem item,
+        ImageSource? rasterIcon,
+        Geometry vectorIcon,
+        string kindText,
+        Brush kindBrush,
+        Brush kindBackground,
+        string pinTooltip)
+    {
+        Item = item;
+        Icon = rasterIcon;
+        VectorIcon = vectorIcon;
+        KindText = kindText;
+        KindBrush = kindBrush;
+        KindBackground = kindBackground;
+        PinTooltip = pinTooltip;
+    }
+
+    public SearchResultItem Item { get; }
+    public string Title => Item.Title;
+    public string Subtitle => Item.Subtitle;
+    public bool HasSubtitle => !string.IsNullOrWhiteSpace(Item.Subtitle);
+    public ImageSource? Icon { get; }
+    public bool HasRasterIcon => Icon is not null;
+    public bool HasVectorIcon => Icon is null;
+    public Geometry VectorIcon { get; }
+    public string KindText { get; }
+    public Brush KindBrush { get; }
+    public Brush KindBackground { get; }
+    public bool CanPin => Item.CanPinToWheel;
+    public string PinTooltip { get; }
+}
+
+public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
+{
+    private const int FileDebounceMs = 90;
+
+    private static readonly Brush ModeCyan = Frozen(0x00, 0xE5, 0xFF, 255);
+    private static readonly Brush ModeEmerald = Frozen(0x34, 0xD3, 0x99, 255);
+    private static readonly Brush ModeSky = Frozen(0x38, 0xBD, 0xF8, 255);
+    private static readonly Brush ModeAmber = Frozen(0xFB, 0xBF, 0x24, 255);
+    private static readonly Brush KindViolet = Frozen(0xA7, 0x8B, 0xFA, 255);
+
+    private readonly IHybridSearchEngine _engine;
+    private readonly IconCacheService _iconCache;
+    private readonly ILogger? _logger;
+    private readonly Dispatcher _dispatcher;
+
+    private AppConfig _config = new();
+    private CancellationTokenSource? _cts;
+    private DispatcherTimer? _toastTimer;
+    private ObservableCollection<SearchResultRow> _results = [];
+    private string _query = string.Empty;
+    private int _selectedIndex = -1;
+    private bool _isFileMode;
+    private SearchBackendKind _backend = SearchBackendKind.AppsAndMenu;
+    private string _hintText = string.Empty;
+    private string _toastText = string.Empty;
+    private bool _disposed;
+
+    public SearchViewModel(
+        IHybridSearchEngine engine,
+        IconCacheService iconCache,
+        ILogger? logger = null,
+        Dispatcher? dispatcher = null)
+    {
+        _engine = engine ?? throw new ArgumentNullException(nameof(engine));
+        _iconCache = iconCache ?? throw new ArgumentNullException(nameof(iconCache));
+        _logger = logger;
+        _dispatcher = dispatcher ?? Dispatcher.CurrentDispatcher;
+
+        LocalizationManager.Instance.LanguageChanged += OnLanguageChanged;
+        RefreshState();
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public event EventHandler<SearchActivationEventArgs>? ActivationRequested;
+    public event EventHandler<SearchPinRequestedEventArgs>? PinRequested;
+
+    public ObservableCollection<SearchResultRow> Results => _results;
+
+    public string Query
+    {
+        get => _query;
+        set
+        {
+            value ??= string.Empty;
+            if (string.Equals(_query, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _query = value;
+            OnPropertyChanged();
+            StartSearch(value);
+        }
+    }
+
+    public int SelectedIndex
+    {
+        get => _selectedIndex;
+        set
+        {
+            if (_selectedIndex == value)
+            {
+                return;
+            }
+
+            _selectedIndex = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public SearchResultRow? SelectedRow =>
+        _selectedIndex >= 0 && _selectedIndex < _results.Count ? _results[_selectedIndex] : null;
+
+    public bool HasResults => _results.Count > 0;
+    public bool ShowEmptyHint => _results.Count == 0;
+    public bool IsFileMode => _isFileMode;
+    public bool ShowPrefixHint => !_isFileMode;
+    public string HintText => _hintText;
+    public bool HasToast => _toastText.Length > 0;
+    public string ToastText => _toastText;
+
+    public string PrefixDisplay
+    {
+        get
+        {
+            var prefix = _config.Search.FileSearchPrefix;
+            return string.IsNullOrWhiteSpace(prefix) ? "\u2423" : prefix;
+        }
+    }
+
+    public string PlaceholderText => Loc.Format("search.placeholder", PrefixDisplay);
+    public string PrefixHintText => Loc.Format("search.prefixHint", PrefixDisplay);
+    public string FooterText => Loc.Get("search.footerShortcuts");
+
+    public string ModeText => _backend switch
+    {
+        SearchBackendKind.EverythingIpc => Loc.Get("search.modeFilesEverything"),
+        SearchBackendKind.WindowsSearchIndex => Loc.Get("search.modeFilesWindows"),
+        SearchBackendKind.None => Loc.Get("search.modeFilesUnavailable"),
+        _ => Loc.Get("search.modeApps")
+    };
+
+    public Brush ModeBrush => _backend switch
+    {
+        SearchBackendKind.EverythingIpc => ModeEmerald,
+        SearchBackendKind.WindowsSearchIndex => ModeSky,
+        SearchBackendKind.None => ModeAmber,
+        _ => ModeCyan
+    };
+
+    public Brush ModeBackground => _backend switch
+    {
+        SearchBackendKind.EverythingIpc => Frozen(0x34, 0xD3, 0x99, 40),
+        SearchBackendKind.WindowsSearchIndex => Frozen(0x38, 0xBD, 0xF8, 40),
+        SearchBackendKind.None => Frozen(0xFB, 0xBF, 0x24, 40),
+        _ => Frozen(0x00, 0xE5, 0xFF, 36)
+    };
+
+    private static LocalizationManager Loc => LocalizationManager.Instance;
+
+    public void ApplyConfig(AppConfig config)
+    {
+        _config = config ?? throw new ArgumentNullException(nameof(config));
+        RefreshState();
+    }
+
+    /// <summary>Clears query/results and cancels any in-flight search or toast. Called on show and hide.</summary>
+    public void Reset()
+    {
+        CancelPending();
+        StopToast();
+        _query = string.Empty;
+        OnPropertyChanged(nameof(Query));
+        _isFileMode = false;
+        _backend = SearchBackendKind.AppsAndMenu;
+        ReplaceResults([]);
+        RefreshState();
+    }
+
+    /// <summary>Cancels and disposes the pending debounce / search so no timer or task outlives the palette.</summary>
+    public void CancelPending()
+    {
+        var cts = Interlocked.Exchange(ref _cts, null);
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        cts.Dispose();
+    }
+
+    public void MoveSelection(int delta)
+    {
+        var count = _results.Count;
+        if (count == 0)
+        {
+            return;
+        }
+
+        int next;
+        if (_selectedIndex < 0)
+        {
+            next = delta >= 0 ? 0 : count - 1;
+        }
+        else
+        {
+            next = (((_selectedIndex + delta) % count) + count) % count;
+        }
+
+        SelectedIndex = next;
+        OnPropertyChanged(nameof(SelectedRow));
+    }
+
+    public bool ActivateSelected(SearchActivationMode mode)
+    {
+        var row = SelectedRow;
+        return row is not null && Activate(row, mode);
+    }
+
+    public bool Activate(SearchResultRow row, SearchActivationMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var item = row.Item;
+
+        if (mode == SearchActivationMode.OpenContainingFolder &&
+            !(item.CanOpenLocation || item.Kind is SearchResultKind.File or SearchResultKind.Folder))
+        {
+            return false;
+        }
+
+        if (mode == SearchActivationMode.RunAsAdmin &&
+            !(item.CanRunAsAdmin || item.ActionType == ActionType.LaunchApp))
+        {
+            mode = SearchActivationMode.Launch;
+        }
+
+        ActivationRequested?.Invoke(this, new SearchActivationEventArgs(item, mode));
+        return true;
+    }
+
+    public void RequestPin(SearchResultRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (!row.CanPin)
+        {
+            return;
+        }
+
+        var args = new SearchPinRequestedEventArgs(row.Item);
+        PinRequested?.Invoke(this, args);
+
+        switch (args.Outcome)
+        {
+            case SearchPinOutcome.Pinned:
+                ShowToast(Loc.Format("search.pinnedToWheel", row.Title));
+                break;
+            case SearchPinOutcome.WheelFull:
+                ShowToast(Loc.Get("search.wheelFull"));
+                break;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        LocalizationManager.Instance.LanguageChanged -= OnLanguageChanged;
+        CancelPending();
+        StopToast();
+        if (_toastTimer is not null)
+        {
+            _toastTimer.Tick -= OnToastTick;
+            _toastTimer = null;
+        }
+    }
+
+    // ----- search pipeline -----
+
+    private bool IsFileQuery(string raw)
+    {
+        var prefix = _config.Search.FileSearchPrefix;
+        return !string.IsNullOrEmpty(prefix) && raw.StartsWith(prefix, StringComparison.Ordinal);
+    }
+
+    private SearchBackendKind PredictFileBackend(AppConfig config)
+    {
+        if (config.Search.UseEverythingIpc && _engine.IsEverythingAvailable)
+        {
+            return SearchBackendKind.EverythingIpc;
+        }
+
+        return config.Search.UseWindowsSearchFallback
+            ? SearchBackendKind.WindowsSearchIndex
+            : SearchBackendKind.None;
+    }
+
+    private void StartSearch(string raw)
+    {
+        CancelPending();
+        if (_disposed)
+        {
+            return;
+        }
+
+        var config = _config;
+        var isFile = IsFileQuery(raw);
+        var prefix = config.Search.FileSearchPrefix;
+        var effective = isFile ? raw[prefix.Length..] : raw;
+
+        _isFileMode = isFile;
+        _backend = isFile ? PredictFileBackend(config) : SearchBackendKind.AppsAndMenu;
+
+        if (string.IsNullOrWhiteSpace(effective))
+        {
+            ReplaceResults([]);
+            RefreshState();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        RefreshState();
+        _ = RunSearchAsync(raw, isFile, config, cts);
+    }
+
+    private async Task RunSearchAsync(string raw, bool isFile, AppConfig config, CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        try
+        {
+            // Non-file queries run immediately (0 ms); file queries use a cancellable 90 ms debounce.
+            if (isFile)
+            {
+                await Task.Delay(FileDebounceMs, token).ConfigureAwait(false);
+            }
+
+            var (response, icons) = await Task.Run(async () =>
+            {
+                var r = await _engine.SearchAsync(raw, config, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                return (r, PreloadIcons(r.Results, token));
+            }, token).ConfigureAwait(false);
+
+            await RunOnDispatcherAsync(() =>
+            {
+                if (token.IsCancellationRequested || _disposed)
+                {
+                    return;
+                }
+
+                _isFileMode = response.IsFileMode;
+                _backend = response.BackendUsed;
+                var rows = BuildRows(response.Results, icons);
+                ReplaceResults(rows);
+                _hintText = BuildHint(response);
+                RefreshState();
+            }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer keystroke or hidden.
+        }
+        catch (Exception ex)
+        {
+            _logger?.Warn($"Quick search failed for '{raw}': {ex.Message}");
+            await RunOnDispatcherAsync(() =>
+            {
+                if (!token.IsCancellationRequested && !_disposed)
+                {
+                    ReplaceResults([]);
+                    RefreshState();
+                }
+            }).ConfigureAwait(false);
+        }
+    }
+
+    private Task RunOnDispatcherAsync(Action action)
+    {
+        if (_dispatcher.CheckAccess())
+        {
+            action();
+            return Task.CompletedTask;
+        }
+
+        return _dispatcher.InvokeAsync(action, DispatcherPriority.Normal).Task;
+    }
+
+    private ImageSource?[] PreloadIcons(IReadOnlyList<SearchResultItem> items, CancellationToken token)
+    {
+        var icons = new ImageSource?[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var slice = items[i].ToSliceItem();
+            var hasVectorKey = !string.IsNullOrWhiteSpace(slice.VectorIconKey) &&
+                               string.IsNullOrWhiteSpace(slice.IconPath) &&
+                               BuiltInVectorIcons.TryGetByKey(slice.VectorIconKey, out _);
+            if (hasVectorKey)
+            {
+                continue;
+            }
+
+            try
+            {
+                icons[i] = _iconCache.ResolveIcon(slice);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn($"Search icon resolve failed for '{items[i].Target}': {ex.Message}");
+            }
+        }
+
+        return icons;
+    }
+
+    private IReadOnlyList<SearchResultRow> BuildRows(IReadOnlyList<SearchResultItem> items, ImageSource?[] preloadedIcons)
+    {
+        var rows = new List<SearchResultRow>(items.Count);
+        var pinTip = Loc.Get("search.pinToWheelTooltip");
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var slice = item.ToSliceItem();
+            var hasVectorKey = !string.IsNullOrWhiteSpace(slice.VectorIconKey) &&
+                               string.IsNullOrWhiteSpace(slice.IconPath) &&
+                               BuiltInVectorIcons.TryGetByKey(slice.VectorIconKey, out _);
+
+            var raster = i < preloadedIcons.Length ? preloadedIcons[i] : null;
+            var vector = item.Kind == SearchResultKind.Folder && !hasVectorKey
+                ? BuiltInVectorIcons.OpenFolder
+                : BuiltInVectorIcons.GetIconForSlice(slice);
+
+            var (kindText, kindBrush) = item.Kind switch
+            {
+                SearchResultKind.WheelSlice => (Loc.Get("search.kindSlice"), KindViolet),
+                SearchResultKind.SystemCommand => (Loc.Get("search.kindSystem"), ModeAmber),
+                SearchResultKind.File => (Loc.Get("search.kindFile"), ModeSky),
+                SearchResultKind.Folder => (Loc.Get("search.kindFolder"), ModeEmerald),
+                _ => (Loc.Get("search.kindApp"), ModeCyan)
+            };
+
+            rows.Add(new SearchResultRow(
+                item,
+                raster,
+                vector,
+                kindText,
+                kindBrush,
+                WithAlpha(kindBrush, 38),
+                pinTip));
+        }
+
+        return rows;
+    }
+
+    private string BuildHint(SearchResponse response)
+    {
+        if (response.Results.Count > 0)
+        {
+            return string.Empty;
+        }
+
+        var effective = response.EffectiveQuery?.Trim() ?? string.Empty;
+        if (response.IsFileMode && response.BackendUsed == SearchBackendKind.None)
+        {
+            return Loc.Get("search.filesUnavailableHint");
+        }
+
+        if (effective.Length == 0)
+        {
+            return response.IsFileMode
+                ? Loc.Format("search.emptyFilesPrompt", PrefixDisplay)
+                : Loc.Get("search.emptyApps");
+        }
+
+        return Loc.Format("search.emptyNoResults", effective);
+    }
+
+    private void ReplaceResults(IReadOnlyList<SearchResultRow> rows)
+    {
+        _results = new ObservableCollection<SearchResultRow>(rows);
+        OnPropertyChanged(nameof(Results));
+        OnPropertyChanged(nameof(HasResults));
+        OnPropertyChanged(nameof(ShowEmptyHint));
+        _selectedIndex = rows.Count > 0 ? 0 : -1;
+        OnPropertyChanged(nameof(SelectedIndex));
+        OnPropertyChanged(nameof(SelectedRow));
+        _hintText = rows.Count == 0 ? DefaultHint() : string.Empty;
+        OnPropertyChanged(nameof(HintText));
+    }
+
+    private string DefaultHint()
+    {
+        var raw = _query;
+        if (_isFileMode)
+        {
+            if (_backend == SearchBackendKind.None)
+            {
+                return Loc.Get("search.filesUnavailableHint");
+            }
+
+            var prefix = _config.Search.FileSearchPrefix ?? string.Empty;
+            var effective = raw.Length >= prefix.Length ? raw[prefix.Length..].Trim() : string.Empty;
+            return effective.Length == 0
+                ? Loc.Format("search.emptyFilesPrompt", PrefixDisplay)
+                : Loc.Format("search.emptyNoResults", effective);
+        }
+
+        var trimmed = raw.Trim();
+        return trimmed.Length == 0
+            ? Loc.Get("search.emptyApps")
+            : Loc.Format("search.emptyNoResults", trimmed);
+    }
+
+    private void RefreshState()
+    {
+        if (_results.Count == 0 && _cts is null)
+        {
+            _hintText = DefaultHint();
+        }
+
+        OnPropertyChanged(nameof(IsFileMode));
+        OnPropertyChanged(nameof(ShowPrefixHint));
+        OnPropertyChanged(nameof(ModeText));
+        OnPropertyChanged(nameof(ModeBrush));
+        OnPropertyChanged(nameof(ModeBackground));
+        OnPropertyChanged(nameof(PlaceholderText));
+        OnPropertyChanged(nameof(PrefixHintText));
+        OnPropertyChanged(nameof(FooterText));
+        OnPropertyChanged(nameof(HintText));
+        OnPropertyChanged(nameof(HasResults));
+        OnPropertyChanged(nameof(ShowEmptyHint));
+    }
+
+    // ----- toast (one-shot timer, only alive while a toast is visible) -----
+
+    private void ShowToast(string text)
+    {
+        _toastText = text;
+        OnPropertyChanged(nameof(ToastText));
+        OnPropertyChanged(nameof(HasToast));
+
+        _toastTimer ??= CreateToastTimer();
+        _toastTimer.Stop();
+        _toastTimer.Interval = TimeSpan.FromMilliseconds(1800);
+        _toastTimer.Start();
+    }
+
+    private DispatcherTimer CreateToastTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher);
+        timer.Tick += OnToastTick;
+        return timer;
+    }
+
+    private void OnToastTick(object? sender, EventArgs e) => StopToast();
+
+    private void StopToast()
+    {
+        _toastTimer?.Stop();
+        if (_toastText.Length == 0)
+        {
+            return;
+        }
+
+        _toastText = string.Empty;
+        OnPropertyChanged(nameof(ToastText));
+        OnPropertyChanged(nameof(HasToast));
+    }
+
+    // ----- plumbing -----
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(RefreshState));
+            return;
+        }
+
+        RefreshState();
+    }
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+
+    private static Brush Frozen(byte r, byte g, byte b, byte a)
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Brush WithAlpha(Brush brush, byte alpha)
+    {
+        if (brush is SolidColorBrush solid)
+        {
+            return Frozen(solid.Color.R, solid.Color.G, solid.Color.B, alpha);
+        }
+
+        return brush;
+    }
+}
