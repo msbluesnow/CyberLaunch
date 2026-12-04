@@ -795,9 +795,16 @@ public class CyberOverlayCanvas : FrameworkElement
         }
         else
         {
+            var (offsetX, offsetY) = slice.EffectiveShape switch
+            {
+                ItemShape.Circle => (nodeW * 0.22, nodeH * 0.19),
+                ItemShape.Hexagon => (nodeW * 0.21, nodeH * 0.18),
+                ItemShape.Pill => (nodeW * 0.30, nodeH * 0.18),
+                _ => (nodeW * 0.27, nodeH * 0.26)
+            };
             badgeCenter = new Point(
-                slice.Center.X - (nodeW * 0.34),
-                slice.Center.Y - (nodeH * 0.34));
+                slice.Center.X - offsetX,
+                slice.Center.Y - offsetY);
         }
 
         var digitBrush = CreateBrush(ApplyOpacity(palette.Text, emphasized ? 0.85 : 0.42));
