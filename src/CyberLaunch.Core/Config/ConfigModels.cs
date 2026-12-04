@@ -1,0 +1,184 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace CyberLaunch.Core.Config;
+
+public static class ConfigJsonOptions
+{
+    public static JsonSerializerOptions Default { get; } = CreateDefault();
+
+    private static JsonSerializerOptions CreateDefault()
+    {
+        var options = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            PropertyNameCaseInsensitive = true,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        };
+        options.Converters.Add(new JsonStringEnumConverter());
+        return options;
+    }
+}
+
+public sealed class AppConfig
+{
+    public int SchemaVersion { get; set; } = 2;
+    public ActivationConfig Activation { get; set; } = new();
+    public DisplayConfig Display { get; set; } = new();
+    public LayoutConfig Layout { get; set; } = new();
+    public ThemeConfig Theme { get; set; } = new();
+    public TaskbarConfig Taskbar { get; set; } = new();
+    public MenuNode RootMenu { get; set; } = new();
+    public List<LayoutPreset> CustomLayoutPresets { get; set; } = [];
+    public List<ThemePreset> CustomThemePresets { get; set; } = [];
+
+    public AppConfig DeepClone()
+    {
+        var json = JsonSerializer.Serialize(this, ConfigJsonOptions.Default);
+        return JsonSerializer.Deserialize<AppConfig>(json, ConfigJsonOptions.Default) ?? new AppConfig();
+    }
+}
+
+public sealed class ActivationConfig
+{
+    public bool InterceptWinKey { get; set; } = true;
+    public string FallbackHotkey { get; set; } = "Ctrl+Space";
+    public MouseSideButton MouseSideButton { get; set; } = MouseSideButton.None;
+    public SelectionMode SelectionMode { get; set; } = SelectionMode.HoverClick;
+    public int HoverDwellMs { get; set; } = 0;
+    public bool AutoStartWithWindows { get; set; } = false;
+    public bool DismissOnDeactivate { get; set; } = true;
+}
+
+public sealed class DisplayConfig
+{
+    public MonitorMode MonitorMode { get; set; } = MonitorMode.CursorMonitor;
+    public string? PinnedMonitorDevice { get; set; }
+    public OverlayPlacement Placement { get; set; } = OverlayPlacement.AtCursor;
+    public bool WarpCursorToCenter { get; set; } = false;
+    public bool ReducedMotion { get; set; } = false;
+}
+
+public sealed class LayoutConfig
+{
+    public LayoutMode Mode { get; set; } = LayoutMode.RadialWheel;
+    public ItemShape ItemShape { get; set; } = ItemShape.Sector;
+    public double OuterRadiusDip { get; set; } = 188;
+    public double InnerRadiusDip { get; set; } = 50;
+    public double NodeSizeDip { get; set; } = 64;
+    public double ItemGapDip { get; set; } = 10;
+    public double AngularGapDeg { get; set; } = 4.0;
+    public double CornerRadiusDip { get; set; } = 14;
+    public double StartAngleOffsetDeg { get; set; } = 0;
+    public EdgeSide EdgeSide { get; set; } = EdgeSide.Bottom;
+    public EdgeAlignment EdgeAlignment { get; set; } = EdgeAlignment.Center;
+    public double EdgeOffsetDip { get; set; } = 16;
+    public double ArcSweepDeg { get; set; } = 160;
+    public string ActivePresetName { get; set; } = "Cyber Wheel";
+
+    public LayoutConfig Clone() => new()
+    {
+        Mode = Mode,
+        ItemShape = ItemShape,
+        OuterRadiusDip = OuterRadiusDip,
+        InnerRadiusDip = InnerRadiusDip,
+        NodeSizeDip = NodeSizeDip,
+        ItemGapDip = ItemGapDip,
+        AngularGapDeg = AngularGapDeg,
+        CornerRadiusDip = CornerRadiusDip,
+        StartAngleOffsetDeg = StartAngleOffsetDeg,
+        EdgeSide = EdgeSide,
+        EdgeAlignment = EdgeAlignment,
+        EdgeOffsetDip = EdgeOffsetDip,
+        ArcSweepDeg = ArcSweepDeg,
+        ActivePresetName = ActivePresetName
+    };
+}
+
+public sealed class ThemeConfig
+{
+    public string PresetName { get; set; } = "Cyber Cyan";
+    public string AccentColor { get; set; } = "#00E5FF";
+    public string BackgroundColor { get; set; } = "#E00E1420";
+    public string HoverBackgroundColor { get; set; } = "#F2152438";
+    public string TextColor { get; set; } = "#F1F5F9";
+    public double BackgroundOpacity { get; set; } = 0.88;
+    public double GlowIntensity { get; set; } = 0.65;
+    public double BorderThicknessDip { get; set; } = 1.25;
+    public string FontFamily { get; set; } = "Segoe UI";
+    public double FontSizeDip { get; set; } = 12;
+    public LabelMode LabelMode { get; set; } = LabelMode.IconAndLabel;
+    public double BackdropDimOpacity { get; set; } = 0.0;
+
+    public ThemeConfig Clone() => new()
+    {
+        PresetName = PresetName,
+        AccentColor = AccentColor,
+        BackgroundColor = BackgroundColor,
+        HoverBackgroundColor = HoverBackgroundColor,
+        TextColor = TextColor,
+        BackgroundOpacity = BackgroundOpacity,
+        GlowIntensity = GlowIntensity,
+        BorderThicknessDip = BorderThicknessDip,
+        FontFamily = FontFamily,
+        FontSizeDip = FontSizeDip,
+        LabelMode = LabelMode,
+        BackdropDimOpacity = BackdropDimOpacity
+    };
+}
+
+public sealed class TaskbarConfig
+{
+    public bool Enabled { get; set; } = false;
+    public EdgeSide Edge { get; set; } = EdgeSide.Bottom;
+    public double HeightDip { get; set; } = 42;
+    public bool AutoHide { get; set; } = false;
+    public bool HideNativeTaskbar { get; set; } = false;
+}
+
+public sealed class MenuNode
+{
+    public string Title { get; set; } = "Main";
+    public List<SliceItem> Slices { get; set; } = [];
+}
+
+public sealed class SliceItem
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Label { get; set; } = "+ Добавить";
+    public ActionType ActionType { get; set; } = ActionType.Empty;
+    public string Target { get; set; } = string.Empty;
+    public string Arguments { get; set; } = string.Empty;
+    public string WorkingDirectory { get; set; } = string.Empty;
+    public string? IconPath { get; set; }
+    public string? AccentOverride { get; set; }
+    public List<SliceItem>? Children { get; set; }
+
+    public SliceItem Clone() => new()
+    {
+        Id = Id,
+        Label = Label,
+        ActionType = ActionType,
+        Target = Target,
+        Arguments = Arguments,
+        WorkingDirectory = WorkingDirectory,
+        IconPath = IconPath,
+        AccentOverride = AccentOverride,
+        Children = Children?.Select(c => c.Clone()).ToList()
+    };
+}
+
+public sealed class LayoutPreset
+{
+    public string Name { get; set; } = string.Empty;
+    public bool IsBuiltIn { get; set; }
+    public LayoutConfig Layout { get; set; } = new();
+}
+
+public sealed class ThemePreset
+{
+    public string Name { get; set; } = string.Empty;
+    public bool IsBuiltIn { get; set; }
+    public ThemeConfig Theme { get; set; } = new();
+}
