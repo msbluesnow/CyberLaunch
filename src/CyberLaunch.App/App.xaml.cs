@@ -1,11 +1,628 @@
-﻿using System.Windows;
+﻿using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using CyberLaunch.App.Overlay;
+using CyberLaunch.App.Settings;
+using CyberLaunch.App.Tray;
+using CyberLaunch.Core.Config;
+using CyberLaunch.Core.Diagnostics;
+using CyberLaunch.Core.Geometry;
+using CyberLaunch.Core.Input;
+using CyberLaunch.Core.Platform;
+using CyberLaunch.Platform.Display;
+using CyberLaunch.Platform.Input;
+using CyberLaunch.Platform.Shell;
+using CyberLaunch.Platform.Startup;
+using Microsoft.Win32;
+using Drawing = System.Drawing;
+using DrawingImaging = System.Drawing.Imaging;
 
 namespace CyberLaunch.App;
 
 public partial class App : Application
 {
+    private const string SingleInstanceMutexName = @"Local\CyberLaunch_SingleInstance_Mutex";
+    private const int WmHotkey = 0x0312;
+    private const int WmDisplayChange = 0x007E;
+
+    private Mutex? _singleInstanceMutex;
+    private FileLogger? _logger;
+    private ConfigStore? _configStore;
+    private AppConfig? _config;
+    private IBrowserDetector? _browserDetector;
+    private IMonitorService? _monitorService;
+    private IWindowPositioner? _windowPositioner;
+    private ISystemCommandExecutor? _systemCommandExecutor;
+    private IShellLauncher? _shellLauncher;
+    private IIconExtractor? _iconExtractor;
+    private IAutoStartService? _autoStartService;
+    private IParametricLayoutEngine? _layoutEngine;
+    private IWinKeyHookService? _winKeyHookService;
+    private IGlobalHotkeyService? _globalHotkeyService;
+    private IMouseButtonHookService? _mouseButtonHookService;
+    private OverlayManager? _overlayManager;
+    private TrayIconController? _trayIconController;
+    private HwndSource? _messageWindow;
+    private SettingsWindow? _settingsWindow;
+
+    private string? _registeredHotkeyText;
+    private bool? _lastAutoStartEnabled;
+    private bool _cleanedUp;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        var startupTimer = Stopwatch.StartNew();
+        var args = e.Args ?? [];
+        var isSmokeCycle = args.Any(a => string.Equals(a, "--smoke-cycle", StringComparison.OrdinalIgnoreCase));
+        var captureDir = ParseArgValue(args, "--capture-screenshots");
+        var isAutomationMode = isSmokeCycle || !string.IsNullOrEmpty(captureDir);
+
+        _logger = new FileLogger();
+
+        if (!isAutomationMode)
+        {
+            _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var createdNew);
+            if (!createdNew)
+            {
+                _logger.Info("Another CyberLaunch instance is already running. Exiting.");
+                _singleInstanceMutex.Dispose();
+                _singleInstanceMutex = null;
+                Shutdown(0);
+                return;
+            }
+        }
+
+        AppDomain.CurrentDomain.UnhandledException += OnUnhandledDomainException;
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+
+        try
+        {
+            _configStore = new ConfigStore();
+            var isFirstRun = !File.Exists(_configStore.ConfigPath);
+
+            _browserDetector = new BrowserDetector(_logger);
+            _config = _configStore.Load();
+
+            if (isFirstRun)
+            {
+                ApplyDetectedBrowserToFirstRunConfig(_config, _browserDetector);
+                _configStore.Save(_config);
+            }
+
+            _monitorService = new MonitorService(_logger);
+            _windowPositioner = new Win32WindowPositioner();
+            _systemCommandExecutor = new SystemCommandExecutor(_logger);
+            _shellLauncher = new ShellLauncher(_browserDetector, _systemCommandExecutor, _logger);
+            _iconExtractor = new IconExtractor(_browserDetector, _logger);
+            _autoStartService = new AutoStartService(_logger);
+            _layoutEngine = new ParametricLayoutEngine();
+
+            _overlayManager = new OverlayManager(
+                _config,
+                _layoutEngine,
+                _monitorService,
+                _windowPositioner,
+                _shellLauncher,
+                _iconExtractor,
+                _logger,
+                Dispatcher);
+            _overlayManager.OpenSettingsRequested += OnOverlayOpenSettingsRequested;
+
+            _messageWindow = CreateMessageWindow();
+
+            _winKeyHookService = new WinKeyHookService(_logger);
+            _winKeyHookService.IsEnabled = _config.Activation.InterceptWinKey;
+            _winKeyHookService.WinKeyTapped += OnTriggerToggleRequested;
+            _winKeyHookService.Install();
+
+            _globalHotkeyService = new GlobalHotkeyService(_logger);
+            _globalHotkeyService.HotkeyPressed += OnTriggerToggleRequested;
+            ApplyFallbackHotkey(_config.Activation.FallbackHotkey);
+
+            _mouseButtonHookService = new MouseButtonHookService(_logger);
+            _mouseButtonHookService.ActiveButton = _config.Activation.MouseSideButton;
+            _mouseButtonHookService.SideButtonPressed += OnTriggerToggleRequested;
+            _mouseButtonHookService.Install();
+
+            _trayIconController = new TrayIconController(_config.Activation.InterceptWinKey);
+            _trayIconController.OpenMenuRequested += (_, _) => _overlayManager?.Show();
+            _trayIconController.OpenSettingsRequested += (_, _) => OpenSettingsWindow(null, -1);
+            _trayIconController.ReloadConfigRequested += (_, _) => ReloadConfigFromDisk();
+            _trayIconController.ToggleWinHookRequested += (_, _) => ToggleWinKeyHook();
+            _trayIconController.ExitRequested += (_, _) => Shutdown(0);
+
+            SyncAutoStartIfChanged(_config.Activation.AutoStartWithWindows);
+
+            startupTimer.Stop();
+            _logger.Info($"COLD_START_MS={startupTimer.Elapsed.TotalMilliseconds:F2}");
+
+            if (isSmokeCycle)
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, RunSmokeCycleAsync);
+            }
+            else if (!string.IsNullOrEmpty(captureDir))
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => RunScreenshotCaptureAsync(captureDir));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Fatal error during CyberLaunch startup.", ex);
+            CleanupAll();
+            Shutdown(1);
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        CleanupAll();
+        base.OnExit(e);
+    }
+
+    private static string? ParseArgValue(string[] args, string flag)
+    {
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                return args[i + 1];
+            }
+
+            if (args[i].StartsWith(flag + "=", StringComparison.OrdinalIgnoreCase))
+            {
+                return args[i][(flag.Length + 1)..];
+            }
+        }
+
+        return null;
+    }
+
+    private static void ApplyDetectedBrowserToFirstRunConfig(AppConfig config, IBrowserDetector detector)
+    {
+        var slices = config.RootMenu.Slices;
+        if (slices.Count == 0)
+        {
+            return;
+        }
+
+        var browserSlice = slices[0];
+        if (!string.Equals(browserSlice.Target, "AUTO_DEFAULT_BROWSER", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var detected = detector.DetectDefaultBrowser();
+        if (!string.IsNullOrWhiteSpace(detected.ExecutablePath))
+        {
+            browserSlice.Target = detected.ExecutablePath;
+            browserSlice.Arguments = detected.Arguments ?? string.Empty;
+        }
+
+        if (!string.IsNullOrWhiteSpace(detected.Name))
+        {
+            browserSlice.Label = detected.Name;
+        }
+    }
+
+    private HwndSource CreateMessageWindow()
+    {
+        var parameters = new HwndSourceParameters("CyberLaunchMessageWindow")
+        {
+            ParentWindow = new IntPtr(-3), // HWND_MESSAGE
+            Width = 0,
+            Height = 0,
+            WindowStyle = 0
+        };
+        var source = new HwndSource(parameters);
+        source.AddHook(WndProc);
+        return source;
+    }
+
+    private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg == WmHotkey && _globalHotkeyService is not null)
+        {
+            if (_globalHotkeyService.ProcessMessage(msg, wParam))
+            {
+                handled = true;
+            }
+        }
+        else if (msg == WmDisplayChange)
+        {
+            _monitorService?.NotifyDisplayChanged();
+        }
+
+        return nint.Zero;
+    }
+
+    private void OnTriggerToggleRequested(object? sender, EventArgs e)
+    {
+        if (_cleanedUp || _overlayManager is null)
+        {
+            return;
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            _overlayManager.Toggle();
+        }
+        else
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => _overlayManager?.Toggle());
+        }
+    }
+
+    private void OnOverlayOpenSettingsRequested(object? sender, OpenSettingsRequestedEventArgs e)
+    {
+        OpenSettingsWindow(e.MenuPath, e.SlotIndex);
+    }
+
+    private void OpenSettingsWindow(IReadOnlyList<int>? menuPath, int slotIndex)
+    {
+        if (_cleanedUp || _config is null || _layoutEngine is null || _monitorService is null || _configStore is null || _overlayManager is null)
+        {
+            return;
+        }
+
+        if (_settingsWindow is not null)
+        {
+            if (slotIndex >= 0 || (menuPath is not null && menuPath.Count > 0))
+            {
+                _settingsWindow.FocusSlot(menuPath, slotIndex);
+            }
+
+            if (_settingsWindow.WindowState == WindowState.Minimized)
+            {
+                _settingsWindow.WindowState = WindowState.Normal;
+            }
+
+            _settingsWindow.Activate();
+            return;
+        }
+
+        var vm = new SettingsViewModel(
+            _config,
+            _layoutEngine,
+            _monitorService,
+            _configStore,
+            _overlayManager.IconResolver,
+            onConfigChanged: ApplyAndSaveConfig,
+            onShowPreviewOnDesktop: () => Dispatcher.BeginInvoke(() => _overlayManager?.Show()),
+            onConfigReloaded: null);
+
+        if (slotIndex >= 0 || (menuPath is not null && menuPath.Count > 0))
+        {
+            vm.FocusSlot(menuPath, slotIndex);
+        }
+
+        _settingsWindow = new SettingsWindow(vm);
+        _settingsWindow.Closed += OnSettingsWindowClosed;
+        _settingsWindow.Show();
+        _settingsWindow.Activate();
+    }
+
+    private void OnSettingsWindowClosed(object? sender, EventArgs e)
+    {
+        if (_settingsWindow is not null)
+        {
+            _settingsWindow.Closed -= OnSettingsWindowClosed;
+            _settingsWindow = null;
+        }
+    }
+
+    private void ApplyAndSaveConfig(AppConfig updatedConfig)
+    {
+        if (_cleanedUp || _configStore is null || _overlayManager is null)
+        {
+            return;
+        }
+
+        _config = ConfigValidator.Normalize(updatedConfig);
+        _configStore.Save(_config);
+        _overlayManager.ApplyConfig(_config);
+
+        if (_winKeyHookService is not null)
+        {
+            _winKeyHookService.IsEnabled = _config.Activation.InterceptWinKey;
+        }
+
+        _trayIconController?.SetWinHookChecked(_config.Activation.InterceptWinKey);
+
+        if (_mouseButtonHookService is not null)
+        {
+            _mouseButtonHookService.ActiveButton = _config.Activation.MouseSideButton;
+        }
+
+        ApplyFallbackHotkey(_config.Activation.FallbackHotkey);
+        SyncAutoStartIfChanged(_config.Activation.AutoStartWithWindows);
+    }
+
+    private void ReloadConfigFromDisk()
+    {
+        if (_cleanedUp || _configStore is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var reloaded = _configStore.Load();
+            ApplyAndSaveConfig(reloaded);
+            _logger?.Info("Configuration reloaded from disk.");
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("Failed to reload configuration from disk.", ex);
+        }
+    }
+
+    private void ToggleWinKeyHook()
+    {
+        if (_cleanedUp || _config is null)
+        {
+            return;
+        }
+
+        _config.Activation.InterceptWinKey = !_config.Activation.InterceptWinKey;
+        ApplyAndSaveConfig(_config);
+    }
+
+    private void ApplyFallbackHotkey(string? hotkeyText)
+    {
+        if (_globalHotkeyService is null || _messageWindow is null || _messageWindow.Handle == nint.Zero)
+        {
+            return;
+        }
+
+        var normalized = hotkeyText?.Trim() ?? string.Empty;
+        if (string.Equals(_registeredHotkeyText, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _registeredHotkeyText = normalized;
+        _globalHotkeyService.Unregister();
+
+        if (HotkeyParser.TryParse(normalized, out var descriptor))
+        {
+            _globalHotkeyService.Register(_messageWindow.Handle, descriptor);
+        }
+    }
+
+    private void SyncAutoStartIfChanged(bool enabled)
+    {
+        if (_autoStartService is null || _lastAutoStartEnabled == enabled)
+        {
+            return;
+        }
+
+        _lastAutoStartEnabled = enabled;
+        var exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            _autoStartService.SetEnabled(enabled, exePath);
+        }
+    }
+
+    private async Task RunSmokeCycleAsync()
+    {
+        if (_overlayManager is null)
+        {
+            return;
+        }
+
+        try
+        {
+            for (var cycle = 0; cycle < 3; cycle++)
+            {
+                _overlayManager.Show();
+                await Task.Delay(140);
+
+                if (cycle == 0)
+                {
+                    _overlayManager.ViewModel.InvokeSlot(3); // Enter "Система" submenu in-place
+                    await Task.Delay(140);
+                    _overlayManager.ViewModel.GoBack();
+                    await Task.Delay(120);
+                }
+
+                _overlayManager.Hide();
+                await Task.Delay(120);
+            }
+
+            _logger?.Info("SMOKE_CYCLES_DONE");
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("Smoke cycle failed.", ex);
+        }
+    }
+
+    private async Task RunScreenshotCaptureAsync(string outputDir)
+    {
+        if (_overlayManager is null || _config is null || _layoutEngine is null || _monitorService is null || _configStore is null)
+        {
+            Shutdown(1);
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(outputDir);
+            var originalConfig = _config.DeepClone();
+
+            // 1. RadialWheel (Cyber Cyan)
+            var wheelCfg = originalConfig.DeepClone();
+            wheelCfg.Display.MonitorMode = MonitorMode.CursorMonitor;
+            wheelCfg.Display.Placement = OverlayPlacement.CenteredOnMonitor;
+            wheelCfg.Display.ReducedMotion = true;
+            wheelCfg.Layout = BuiltInPresets.LayoutPresets[0].Layout.Clone();
+            wheelCfg.Theme = BuiltInPresets.ThemePresets[0].Theme.Clone();
+            _overlayManager.ApplyConfig(wheelCfg);
+            _overlayManager.Show();
+            await Task.Delay(250);
+            CaptureWindowRegionOnScreen(_monitorService.GetMonitorAtCursor(), Path.Combine(outputDir, "overlay-radial-wheel.png"));
+            _overlayManager.Hide();
+            await Task.Delay(120);
+
+            // 2. EdgeArc (Left Edge Fan)
+            var arcCfg = originalConfig.DeepClone();
+            arcCfg.Display.MonitorMode = MonitorMode.CursorMonitor;
+            arcCfg.Display.ReducedMotion = true;
+            arcCfg.Layout = BuiltInPresets.LayoutPresets[2].Layout.Clone();
+            arcCfg.Theme = BuiltInPresets.ThemePresets[1].Theme.Clone(); // Neon Violet
+            _overlayManager.ApplyConfig(arcCfg);
+            _overlayManager.Show();
+            await Task.Delay(250);
+            CaptureWindowRegionOnScreen(_monitorService.GetMonitorAtCursor(), Path.Combine(outputDir, "overlay-edge-arc.png"));
+            _overlayManager.Hide();
+            await Task.Delay(120);
+
+            // 3. EdgeBar (Bottom Circle Bar)
+            var barCfg = originalConfig.DeepClone();
+            barCfg.Display.MonitorMode = MonitorMode.CursorMonitor;
+            barCfg.Display.ReducedMotion = true;
+            barCfg.Layout = BuiltInPresets.LayoutPresets[3].Layout.Clone();
+            barCfg.Theme = BuiltInPresets.ThemePresets[0].Theme.Clone();
+            _overlayManager.ApplyConfig(barCfg);
+            _overlayManager.Show();
+            await Task.Delay(250);
+            CaptureWindowRegionOnScreen(_monitorService.GetMonitorAtCursor(), Path.Combine(outputDir, "overlay-edge-bar.png"));
+            _overlayManager.Hide();
+            await Task.Delay(120);
+
+            // 4. Settings Studio (4 Tabs)
+            var vm = new SettingsViewModel(
+                originalConfig.DeepClone(),
+                _layoutEngine,
+                _monitorService,
+                _configStore,
+                _overlayManager.IconResolver);
+            var settingsWin = new SettingsWindow(vm);
+            settingsWin.Show();
+
+            for (var tab = 0; tab < 4; tab++)
+            {
+                vm.ActiveTabIndex = tab;
+                await Task.Delay(220);
+                CaptureWpfWindow(settingsWin, Path.Combine(outputDir, $"settings-tab-{tab + 1}.png"));
+            }
+
+            settingsWin.Close();
+            _logger?.Info($"SCREENSHOTS_CAPTURED dir={outputDir}");
+            Shutdown(0);
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("Screenshot capture failed.", ex);
+            Shutdown(1);
+        }
+    }
+
+    private static void CaptureWindowRegionOnScreen(MonitorInfo monitor, string filePath)
+    {
+        var bounds = monitor.WorkAreaPx;
+        using var bmp = new Drawing.Bitmap(bounds.Width, bounds.Height, DrawingImaging.PixelFormat.Format32bppArgb);
+        using var g = Drawing.Graphics.FromImage(bmp);
+        g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, new Drawing.Size(bounds.Width, bounds.Height));
+        bmp.Save(filePath, DrawingImaging.ImageFormat.Png);
+    }
+
+    private static void CaptureWpfWindow(Window window, string filePath)
+    {
+        window.UpdateLayout();
+        var dpi = VisualTreeHelper.GetDpi(window);
+        var width = Math.Max(1, (int)Math.Ceiling(window.ActualWidth * dpi.DpiScaleX));
+        var height = Math.Max(1, (int)Math.Ceiling(window.ActualHeight * dpi.DpiScaleY));
+        var rtb = new RenderTargetBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        rtb.Render(window);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(rtb));
+        using var fs = File.Create(filePath);
+        encoder.Save(fs);
+    }
+
+    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        _winKeyHookService?.ResetState();
+    }
+
+    private void OnUnhandledDomainException(object sender, UnhandledExceptionEventArgs e)
+    {
+        _logger?.Error("Unhandled domain exception.", e.ExceptionObject as Exception);
+        CleanupAll();
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        _logger?.Error("Unhandled dispatcher exception.", e.Exception);
+        CleanupAll();
+    }
+
+    private void CleanupAll()
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        _cleanedUp = true;
+
+        try
+        {
+            AppDomain.CurrentDomain.UnhandledException -= OnUnhandledDomainException;
+            DispatcherUnhandledException -= OnDispatcherUnhandledException;
+            SystemEvents.SessionSwitch -= OnSessionSwitch;
+        }
+        catch
+        {
+            // Ignore event unsubscription failures during shutdown.
+        }
+
+        try { _winKeyHookService?.Dispose(); } catch { }
+        try { _globalHotkeyService?.Dispose(); } catch { }
+        try { _mouseButtonHookService?.Dispose(); } catch { }
+
+        if (_settingsWindow is not null)
+        {
+            try
+            {
+                _settingsWindow.Closed -= OnSettingsWindowClosed;
+                _settingsWindow.Close();
+            }
+            catch { }
+            _settingsWindow = null;
+        }
+
+        try { _overlayManager?.Dispose(); } catch { }
+        try { _trayIconController?.Dispose(); } catch { }
+
+        if (_messageWindow is not null)
+        {
+            try
+            {
+                _messageWindow.RemoveHook(WndProc);
+                _messageWindow.Dispose();
+            }
+            catch { }
+            _messageWindow = null;
+        }
+
+        try { _monitorService?.Dispose(); } catch { }
+
+        if (_singleInstanceMutex is not null)
+        {
+            try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+            try { _singleInstanceMutex.Dispose(); } catch { }
+            _singleInstanceMutex = null;
+        }
     }
 }
