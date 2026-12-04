@@ -21,6 +21,8 @@ public partial class OverlayWindow : Window
     private long _lastShowTickMs;
     private bool _suppressDeactivate;
     private bool _isHiding;
+    private bool _reducedMotion;
+    private bool? _appliedDwmTransitionsDisabled;
     private DependencyPropertyDescriptor? _hoveredDescriptor;
 
     public OverlayWindow(IWindowPositioner windowPositioner)
@@ -41,7 +43,14 @@ public partial class OverlayWindow : Window
     public SelectionMode SelectionMode { get; set; } = SelectionMode.HoverClick;
     public int HoverDwellMs { get; set; }
     public bool DismissOnDeactivate { get; set; } = true;
-    public bool ReducedMotion { get; set; }
+    public bool DisableAllAnimations { get; set; }
+
+    /// <summary>Alias of <see cref="DisableAllAnimations"/>; kept so existing callers do not break.</summary>
+    public bool ReducedMotion
+    {
+        get => DisableAllAnimations || _reducedMotion;
+        set => _reducedMotion = value;
+    }
 
     public event EventHandler<int>? DigitInvoked;
     public event EventHandler? EscapePressed;
@@ -68,6 +77,7 @@ public partial class OverlayWindow : Window
             ShowActivated = activate;
 
             var hwnd = new WindowInteropHelper(this).EnsureHandle();
+            ApplyDwmTransitions(hwnd);
 
             // Pre-show placement switches PerMonitorV2 DPI before first layout/render.
             _windowPositioner.SetPhysicalBounds(hwnd, placement.PhysicalWindowRectPx, topmost: true, activate: false);
@@ -86,7 +96,7 @@ public partial class OverlayWindow : Window
                 _windowPositioner.BringToFront(hwnd);
             }
 
-            if (playOpenAnimation && !ReducedMotion)
+            if (playOpenAnimation && !DisableAllAnimations && !_reducedMotion)
             {
                 PlayOpenAnimation(geometry.Origin);
             }
@@ -140,7 +150,19 @@ public partial class OverlayWindow : Window
         if (hwnd != nint.Zero)
         {
             _windowPositioner.ApplyToolWindowStyle(hwnd);
+            ApplyDwmTransitions(hwnd);
         }
+    }
+
+    private void ApplyDwmTransitions(nint hwnd)
+    {
+        if (_appliedDwmTransitionsDisabled == DisableAllAnimations)
+        {
+            return;
+        }
+
+        _windowPositioner.SetDwmTransitionsDisabled(hwnd, DisableAllAnimations);
+        _appliedDwmTransitionsDisabled = DisableAllAnimations;
     }
 
     protected override void OnDeactivated(EventArgs e)
@@ -281,6 +303,12 @@ public partial class OverlayWindow : Window
     private void PlayOpenAnimation(PointDip origin)
     {
         StopOpenAnimation();
+
+        if (DisableAllAnimations)
+        {
+            RootGrid.Opacity = 1.0;
+            return;
+        }
 
         _openScale ??= new ScaleTransform(1.0, 1.0, origin.X, origin.Y);
         _openScale.CenterX = origin.X;

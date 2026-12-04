@@ -1,5 +1,6 @@
 using System.Windows.Media;
 using System.Windows.Threading;
+using CyberLaunch.App.Localization;
 using CyberLaunch.App.Overlay.Controls;
 using CyberLaunch.Core.Config;
 using CyberLaunch.Core.Diagnostics;
@@ -49,12 +50,15 @@ public sealed class OverlayManager : IDisposable
         ViewModel.DismissRequested += OnViewModelDismissRequested;
         ViewModel.OpenSettingsRequested += OnViewModelOpenSettingsRequested;
         ViewModel.ActionInvoked += OnViewModelActionInvoked;
+        ViewModel.ActionFailed += OnViewModelActionFailed;
 
         _monitorService.DisplaysChanged += OnDisplaysChanged;
+        LocalizationManager.Instance.LanguageChanged += OnLanguageChanged;
     }
 
     public event EventHandler<OpenSettingsRequestedEventArgs>? OpenSettingsRequested;
     public event EventHandler<ActionExecutionResult>? ActionInvoked;
+    public event EventHandler<ActionFailedEventArgs>? ActionFailed;
 
     public OverlayViewModel ViewModel { get; }
     public AppConfig Config => ViewModel.Config;
@@ -200,12 +204,14 @@ public sealed class OverlayManager : IDisposable
 
         _disposed = true;
         _monitorService.DisplaysChanged -= OnDisplaysChanged;
+        LocalizationManager.Instance.LanguageChanged -= OnLanguageChanged;
 
         ViewModel.VisualStateChanged -= OnViewModelVisualStateChanged;
         ViewModel.SubmenuTransitionRequested -= OnSubmenuTransitionRequested;
         ViewModel.DismissRequested -= OnViewModelDismissRequested;
         ViewModel.OpenSettingsRequested -= OnViewModelOpenSettingsRequested;
         ViewModel.ActionInvoked -= OnViewModelActionInvoked;
+        ViewModel.ActionFailed -= OnViewModelActionFailed;
 
         for (var i = 0; i < _overlayPool.Count; i++)
         {
@@ -292,6 +298,7 @@ public sealed class OverlayManager : IDisposable
             {
                 if (i < _activeMonitors.Count)
                 {
+                    _dimPool[i].DisableAllAnimations = config.Display.DisableAllAnimations;
                     _dimPool[i].ShowDim(_activeMonitors[i], dimOpacity);
                 }
                 else
@@ -384,10 +391,12 @@ public sealed class OverlayManager : IDisposable
         window.SelectionMode = config.Activation.SelectionMode;
         window.HoverDwellMs = config.Activation.HoverDwellMs;
         window.DismissOnDeactivate = config.Activation.DismissOnDeactivate;
-        window.ReducedMotion = config.Display.ReducedMotion;
+        window.DisableAllAnimations = config.Display.DisableAllAnimations;
+        window.ReducedMotion = config.Display.ReducedMotion || config.Display.DisableAllAnimations;
 
         var canvas = window.Canvas;
         canvas.IsDesignMode = false;
+        canvas.DisableAllAnimations = config.Display.DisableAllAnimations;
         canvas.MenuNode = ViewModel.CurrentMenuNode;
         canvas.Breadcrumbs = ViewModel.Breadcrumbs;
         canvas.CanGoBack = ViewModel.CanGoBack;
@@ -487,6 +496,41 @@ public sealed class OverlayManager : IDisposable
 
     private void OnViewModelActionInvoked(object? sender, ActionExecutionResult e) =>
         ActionInvoked?.Invoke(this, e);
+
+    private void OnViewModelActionFailed(object? sender, ActionFailedEventArgs e) =>
+        ActionFailed?.Invoke(this, e);
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(RefreshVisibleVisuals));
+            return;
+        }
+
+        RefreshVisibleVisuals();
+    }
+
+    private void RefreshVisibleVisuals()
+    {
+        if (_disposed || !IsVisible)
+        {
+            return;
+        }
+
+        for (var i = 0; i < _overlayPool.Count; i++)
+        {
+            if (_overlayPool[i].IsVisible)
+            {
+                _overlayPool[i].Canvas.RefreshVisuals();
+            }
+        }
+    }
 
     private void OnCanvasSlotInvoked(object? sender, SlotIndexEventArgs e) => ViewModel.InvokeSlot(e.SlotIndex);
     private void OnCanvasEmptySlotInvoked(object? sender, SlotIndexEventArgs e) => ViewModel.InvokeSlot(e.SlotIndex);

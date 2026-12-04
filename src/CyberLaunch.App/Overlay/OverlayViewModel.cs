@@ -22,6 +22,26 @@ public sealed class OpenSettingsRequestedEventArgs : EventArgs
     public int SlotIndex { get; }
 }
 
+public sealed class ActionFailedEventArgs : EventArgs
+{
+    public ActionFailedEventArgs(
+        SliceItem item,
+        IReadOnlyList<int> menuPath,
+        int slotIndex,
+        ActionExecutionResult result)
+    {
+        Item = item;
+        MenuPath = menuPath;
+        SlotIndex = slotIndex;
+        Result = result;
+    }
+
+    public SliceItem Item { get; }
+    public IReadOnlyList<int> MenuPath { get; }
+    public int SlotIndex { get; }
+    public ActionExecutionResult Result { get; }
+}
+
 public sealed class OverlayViewModel : INotifyPropertyChanged
 {
     private readonly MenuSession _session = new();
@@ -57,6 +77,7 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
     public event EventHandler? DismissRequested;
     public event EventHandler<OpenSettingsRequestedEventArgs>? OpenSettingsRequested;
     public event EventHandler<ActionExecutionResult>? ActionInvoked;
+    public event EventHandler<ActionFailedEventArgs>? ActionFailed;
 
     public AppConfig Config => _config;
     public MenuNode CurrentMenuNode => _session.CurrentNode;
@@ -66,7 +87,8 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
     public ThemeConfig ThemeConfig => _config.Theme;
     public LayoutGeometryResult Geometry => _geometry;
     public Func<SliceItem, ImageSource?> IconResolver { get; }
-    public bool ReducedMotion => _config.Display.ReducedMotion;
+    public bool DisableAllAnimations => _config.Display.DisableAllAnimations;
+    public bool ReducedMotion => _config.Display.ReducedMotion || _config.Display.DisableAllAnimations;
 
     public void ApplyConfig(AppConfig config)
     {
@@ -138,6 +160,15 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
                 DismissRequested?.Invoke(this, EventArgs.Empty);
                 var execResult = ExecuteSafe(result.Item);
                 ActionInvoked?.Invoke(this, execResult);
+                if (!execResult.Success)
+                {
+                    ActionFailed?.Invoke(this, new ActionFailedEventArgs(
+                        result.Item,
+                        result.MenuPath,
+                        result.SlotIndex,
+                        execResult));
+                }
+
                 break;
 
             case SelectionOutcome.NavigatedIntoSubmenu:
