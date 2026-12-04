@@ -12,7 +12,7 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
     private const int ErrorHotkeyAlreadyRegistered = 1409;
 
     private readonly object _gate = new();
-    private readonly Dictionary<int, HotkeyDescriptor> _registeredById = new();
+    private readonly Dictionary<int, (HotkeyDescriptor Descriptor, bool IsSearchGroup)> _registeredById = new();
     private readonly ILogger? _logger;
     private nint _windowHandle;
     private bool _disposed;
@@ -30,95 +30,38 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
         IReadOnlyList<HotkeyDescriptor> wheelHotkeys,
         IReadOnlyList<HotkeyDescriptor> searchHotkeys)
     {
-        // Stage 0 stub (search-platform implements full 2-group registration).
-        _ = SearchHotkeyPressed;
-        var wheelResults = SyncHotkeys(windowHandle, wheelHotkeys);
-        var searchResults = (searchHotkeys ?? []).Select(d => new HotkeyRegistrationResult(d.CanonicalText, false)).ToList();
-        return new HotkeyGroupSyncResult(wheelResults, searchResults);
-    }
-
-    public IReadOnlyList<HotkeyRegistrationResult> SyncHotkeys(nint windowHandle, IReadOnlyList<HotkeyDescriptor> descriptors)
-    {
         lock (_gate)
         {
             UnregisterCore();
 
-            var results = new List<HotkeyRegistrationResult>();
-            if (descriptors is null || descriptors.Count == 0)
-            {
-                return results;
-            }
-
+            var wheelList = wheelHotkeys ?? [];
+            var searchList = searchHotkeys ?? [];
             var seen = new HashSet<(uint Modifiers, int VirtualKey)>();
             var nextId = BaseHotkeyId;
 
             if (_disposed || windowHandle == nint.Zero)
             {
-                foreach (var desc in descriptors)
-                {
-                    var modifiers = BuildModifiers(desc);
-                    if (!seen.Add((modifiers, desc.VirtualKey)))
-                    {
-                        continue;
-                    }
-
-                    results.Add(new HotkeyRegistrationResult(
-                        desc.CanonicalText ?? string.Empty,
-                        IsRegistered: false,
-                        Win32ErrorCode: 0,
-                        ErrorReasonKey: "common.conflict"));
-                }
-
-                return results;
+                var unavailWheel = BuildUnavailableResults(wheelList, isSearchGroup: false, seen);
+                var unavailSearch = BuildUnavailableResults(searchList, isSearchGroup: true, seen);
+                return new HotkeyGroupSyncResult(unavailWheel, unavailSearch);
             }
 
             _windowHandle = windowHandle;
 
-            foreach (var desc in descriptors)
-            {
-                var modifiers = BuildModifiers(desc);
-                if (!seen.Add((modifiers, desc.VirtualKey)))
-                {
-                    continue;
-                }
-
-                var canonical = desc.CanonicalText ?? string.Empty;
-                if (desc.VirtualKey <= 0)
-                {
-                    results.Add(new HotkeyRegistrationResult(
-                        canonical,
-                        IsRegistered: false,
-                        Win32ErrorCode: 0,
-                        ErrorReasonKey: "common.conflict"));
-                    continue;
-                }
-
-                var id = nextId++;
-                if (NativeMethods.RegisterHotKey(windowHandle, id, modifiers | NativeMethods.MOD_NOREPEAT, (uint)desc.VirtualKey))
-                {
-                    _registeredById[id] = desc;
-                    _logger?.Info($"Global hotkey registered: {canonical} (id=0x{id:X})");
-                    results.Add(new HotkeyRegistrationResult(canonical, IsRegistered: true));
-                }
-                else
-                {
-                    var err = Marshal.GetLastWin32Error();
-                    var reasonKey = err == ErrorHotkeyAlreadyRegistered
-                        ? "studio.triggers.hotkeyConflictTooltip"
-                        : "common.conflict";
-                    _logger?.Warn($"RegisterHotKey failed for '{canonical}' (Win32 error {err}).");
-                    results.Add(new HotkeyRegistrationResult(canonical, IsRegistered: false, Win32ErrorCode: err, ErrorReasonKey: reasonKey));
-                }
-            }
+            var wheelResults = RegisterGroup(windowHandle, wheelList, isSearchGroup: false, seen, ref nextId);
+            var searchResults = RegisterGroup(windowHandle, searchList, isSearchGroup: true, seen, ref nextId);
 
             if (_registeredById.Count == 0)
             {
                 _windowHandle = nint.Zero;
             }
 
-            return results;
+            return new HotkeyGroupSyncResult(wheelResults, searchResults);
         }
     }
+
+    public IReadOnlyList<HotkeyRegistrationResult> SyncHotkeys(nint windowHandle, IReadOnlyList<HotkeyDescriptor> descriptors) =>
+        SyncHotkeyGroups(windowHandle, descriptors, []).WheelResults;
 
     public bool Register(nint windowHandle, HotkeyDescriptor descriptor)
     {
@@ -148,11 +91,20 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
 
         var rawId = (long)wParam;
         bool matched;
+        bool isSearchGroup = false;
         lock (_gate)
         {
-            matched = !_disposed &&
-                      rawId is >= int.MinValue and <= int.MaxValue &&
-                      _registeredById.ContainsKey((int)rawId);
+            if (!_disposed &&
+                rawId is >= int.MinValue and <= int.MaxValue &&
+                _registeredById.TryGetValue((int)rawId, out var entry))
+            {
+                matched = true;
+                isSearchGroup = entry.IsSearchGroup;
+            }
+            else
+            {
+                matched = false;
+            }
         }
 
         if (!matched)
@@ -160,7 +112,15 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
             return false;
         }
 
-        HotkeyPressed?.Invoke(this, EventArgs.Empty);
+        if (isSearchGroup)
+        {
+            SearchHotkeyPressed?.Invoke(this, EventArgs.Empty);
+        }
+        else
+        {
+            HotkeyPressed?.Invoke(this, EventArgs.Empty);
+        }
+
         return true;
     }
 
@@ -176,6 +136,102 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
             _disposed = true;
             UnregisterCore();
         }
+    }
+
+    private static List<HotkeyRegistrationResult> BuildUnavailableResults(
+        IReadOnlyList<HotkeyDescriptor> descriptors,
+        bool isSearchGroup,
+        HashSet<(uint Modifiers, int VirtualKey)> seen)
+    {
+        var results = new List<HotkeyRegistrationResult>(descriptors.Count);
+        foreach (var desc in descriptors)
+        {
+            var modifiers = BuildModifiers(desc);
+            var canonical = desc.CanonicalText ?? string.Empty;
+            if (!seen.Add((modifiers, desc.VirtualKey)))
+            {
+                if (isSearchGroup)
+                {
+                    results.Add(new HotkeyRegistrationResult(
+                        canonical,
+                        IsRegistered: false,
+                        Win32ErrorCode: 0,
+                        ErrorReasonKey: "studio.triggers.hotkeyConflictTooltip"));
+                }
+
+                continue;
+            }
+
+            results.Add(new HotkeyRegistrationResult(
+                canonical,
+                IsRegistered: false,
+                Win32ErrorCode: 0,
+                ErrorReasonKey: "common.conflict"));
+        }
+
+        return results;
+    }
+
+    private List<HotkeyRegistrationResult> RegisterGroup(
+        nint windowHandle,
+        IReadOnlyList<HotkeyDescriptor> descriptors,
+        bool isSearchGroup,
+        HashSet<(uint Modifiers, int VirtualKey)> seen,
+        ref int nextId)
+    {
+        var results = new List<HotkeyRegistrationResult>(descriptors.Count);
+        foreach (var desc in descriptors)
+        {
+            var modifiers = BuildModifiers(desc);
+            var canonical = desc.CanonicalText ?? string.Empty;
+            if (!seen.Add((modifiers, desc.VirtualKey)))
+            {
+                if (isSearchGroup)
+                {
+                    _logger?.Warn($"Search hotkey '{canonical}' conflicts with an already-listed hotkey.");
+                    results.Add(new HotkeyRegistrationResult(
+                        canonical,
+                        IsRegistered: false,
+                        Win32ErrorCode: 0,
+                        ErrorReasonKey: "studio.triggers.hotkeyConflictTooltip"));
+                }
+
+                continue;
+            }
+
+            if (desc.VirtualKey <= 0)
+            {
+                results.Add(new HotkeyRegistrationResult(
+                    canonical,
+                    IsRegistered: false,
+                    Win32ErrorCode: 0,
+                    ErrorReasonKey: "common.conflict"));
+                continue;
+            }
+
+            var id = nextId++;
+            if (NativeMethods.RegisterHotKey(windowHandle, id, modifiers | NativeMethods.MOD_NOREPEAT, (uint)desc.VirtualKey))
+            {
+                _registeredById[id] = (desc, isSearchGroup);
+                _logger?.Info($"Global {(isSearchGroup ? "search " : string.Empty)}hotkey registered: {canonical} (id=0x{id:X})");
+                results.Add(new HotkeyRegistrationResult(canonical, IsRegistered: true));
+            }
+            else
+            {
+                var err = Marshal.GetLastWin32Error();
+                var reasonKey = err == ErrorHotkeyAlreadyRegistered
+                    ? "studio.triggers.hotkeyConflictTooltip"
+                    : "common.conflict";
+                _logger?.Warn($"RegisterHotKey failed for '{canonical}' (Win32 error {err}).");
+                results.Add(new HotkeyRegistrationResult(
+                    canonical,
+                    IsRegistered: false,
+                    Win32ErrorCode: err,
+                    ErrorReasonKey: reasonKey));
+            }
+        }
+
+        return results;
     }
 
     private void UnregisterCore()
