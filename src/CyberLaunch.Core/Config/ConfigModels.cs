@@ -174,6 +174,8 @@ public sealed class LayoutPreset
     public string Name { get; set; } = string.Empty;
     public bool IsBuiltIn { get; set; }
     public LayoutConfig Layout { get; set; } = new();
+
+    public override string ToString() => Name;
 }
 
 public sealed class ThemePreset
@@ -181,4 +183,6 @@ public sealed class ThemePreset
     public string Name { get; set; } = string.Empty;
     public bool IsBuiltIn { get; set; }
     public ThemeConfig Theme { get; set; } = new();
+
+    public override string ToString() => Name;
 }
