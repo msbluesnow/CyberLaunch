@@ -10,6 +10,13 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Resource Include="Assets\cyberlaunch.ico" />
+    <Content Include="locales\*.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
@@ -18,6 +25,15 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\cyberlaunch.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>Cyber Launch</Product>
+    <Company>Cyber Launch</Company>
+    <Authors>Cyber Launch Contributors</Authors>
+    <Description>Lightweight radial pie-menu launcher for Windows 11</Description>
+    <Copyright>Copyright (c) 2026 Cyber Launch Contributors</Copyright>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
 

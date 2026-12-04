@@ -22,6 +22,22 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
 
     public event EventHandler? HotkeyPressed;
 
+    public IReadOnlyList<HotkeyRegistrationResult> SyncHotkeys(nint windowHandle, IReadOnlyList<HotkeyDescriptor> descriptors)
+    {
+        Unregister();
+        var results = new List<HotkeyRegistrationResult>();
+        if (descriptors is null || descriptors.Count == 0)
+        {
+            return results;
+        }
+
+        // Stage 0 stub (platform-v1 implements full multi-ID pool).
+        var first = descriptors[0];
+        var ok = Register(windowHandle, first);
+        results.Add(new HotkeyRegistrationResult(first.CanonicalText, ok));
+        return results;
+    }
+
     public bool Register(nint windowHandle, HotkeyDescriptor descriptor)
     {
         if (_disposed || windowHandle == nint.Zero || descriptor.VirtualKey <= 0)

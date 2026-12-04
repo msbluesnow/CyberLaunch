@@ -112,6 +112,13 @@ public class CyberOverlayCanvas : FrameworkElement
             typeof(CyberOverlayCanvas),
             new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnVisualInputChanged));
 
+    public static readonly DependencyProperty DisableAllAnimationsProperty =
+        DependencyProperty.Register(
+            nameof(DisableAllAnimations),
+            typeof(bool),
+            typeof(CyberOverlayCanvas),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender, OnVisualInputChanged));
+
     public MenuNode? MenuNode
     {
         get => (MenuNode?)GetValue(MenuNodeProperty);
@@ -170,6 +177,12 @@ public class CyberOverlayCanvas : FrameworkElement
     {
         get => (Func<SliceItem, ImageSource?>?)GetValue(IconResolverProperty);
         set => SetValue(IconResolverProperty, value);
+    }
+
+    public bool DisableAllAnimations
+    {
+        get => (bool)GetValue(DisableAllAnimationsProperty);
+        set => SetValue(DisableAllAnimationsProperty, value);
     }
 
     internal bool AllowFlickRelease { get; set; }

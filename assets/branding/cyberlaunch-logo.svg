@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="cyberCyanC" x1="44" y1="126" x2="468" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00F0FF"/>
+      <stop offset="55%" stop-color="#00CFFF"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="cyberCyanL" x1="348" y1="60" x2="164" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BDFBFF"/>
+      <stop offset="45%" stop-color="#38EDFF"/>
+      <stop offset="100%" stop-color="#00B4E6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Symmetrical rectangular capital C (normal) with dark contrast outline -->
+  <path
+    d="M 44 126 H 468 V 192 H 110 V 378 H 468 V 444 H 44 Z"
+    fill="url(#cyberCyanC)"
+    stroke="#07111F"
+    stroke-width="20"
+    stroke-linejoin="miter"
+    paint-order="stroke fill"/>
+
+  <!-- Horizontally mirrored rectangular capital L (exact shared bottom edge y=444, vertical stem intersects C) -->
+  <path
+    d="M 282 60 H 348 V 444 H 164 V 378 H 282 Z"
+    fill="url(#cyberCyanL)"
+    stroke="#07111F"
+    stroke-width="20"
+    stroke-linejoin="miter"
+    paint-order="stroke fill"/>
+
+  <!-- Subtle crisp top-edge cyber highlights -->
+  <path
+    d="M 54 136 H 264 M 366 136 H 458 M 292 70 H 338 V 434"
+    stroke="#E0FEFF"
+    stroke-opacity="0.55"
+    stroke-width="5"
+    stroke-linecap="square"/>
+</svg>

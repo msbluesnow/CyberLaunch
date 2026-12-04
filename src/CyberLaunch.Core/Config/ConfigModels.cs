@@ -23,7 +23,8 @@ public static class ConfigJsonOptions
 
 public sealed class AppConfig
 {
-    public int SchemaVersion { get; set; } = 2;
+    public int SchemaVersion { get; set; } = 3;
+    public string UiLanguage { get; set; } = "auto";
     public ActivationConfig Activation { get; set; } = new();
     public DisplayConfig Display { get; set; } = new();
     public LayoutConfig Layout { get; set; } = new();
@@ -43,7 +44,14 @@ public sealed class AppConfig
 public sealed class ActivationConfig
 {
     public bool InterceptWinKey { get; set; } = true;
+    public List<string> CustomHotkeys { get; set; } = [];
+
+    /// <summary>
+    /// Legacy v2 single hotkey field. Migrated into CustomHotkeys by ConfigValidator.Normalize.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public string FallbackHotkey { get; set; } = string.Empty;
+
     public MouseSideButton MouseSideButton { get; set; } = MouseSideButton.None;
     public SelectionMode SelectionMode { get; set; } = SelectionMode.HoverClick;
     public int HoverDwellMs { get; set; } = 0;
@@ -53,11 +61,38 @@ public sealed class ActivationConfig
 
 public sealed class DisplayConfig
 {
+    private bool _disableAllAnimations;
+
     public MonitorMode MonitorMode { get; set; } = MonitorMode.CursorMonitor;
     public string? PinnedMonitorDevice { get; set; }
     public OverlayPlacement Placement { get; set; } = OverlayPlacement.AtCursor;
     public bool WarpCursorToCenter { get; set; } = false;
-    public bool ReducedMotion { get; set; } = false;
+
+    public bool DisableAllAnimations
+    {
+        get => _disableAllAnimations;
+        set => _disableAllAnimations = value;
+    }
+
+    /// <summary>
+    /// Backward-compatible alias for v2 configs ("reducedMotion").
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReducedMotion
+    {
+        get => _disableAllAnimations;
+        set
+        {
+            if (value)
+            {
+                _disableAllAnimations = true;
+            }
+            else
+            {
+                _disableAllAnimations = false;
+            }
+        }
+    }
 }
 
 public sealed class LayoutConfig
@@ -146,7 +181,7 @@ public sealed class MenuNode
 public sealed class SliceItem
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
-    public string Label { get; set; } = "+ Добавить";
+    public string Label { get; set; } = "+ Add";
     public ActionType ActionType { get; set; } = ActionType.Empty;
     public string Target { get; set; } = string.Empty;
     public string Arguments { get; set; } = string.Empty;

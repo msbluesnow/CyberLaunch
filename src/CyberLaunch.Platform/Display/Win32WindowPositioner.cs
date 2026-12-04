@@ -107,4 +107,9 @@ public sealed class Win32WindowPositioner : IWindowPositioner
             }
         }
     }
+
+    public void SetDwmTransitionsDisabled(nint hwnd, bool disabled)
+    {
+        // Stage 0 stub (platform-v1 implements DWMWA_TRANSITIONS_FORCEDISABLED).
+    }
 }

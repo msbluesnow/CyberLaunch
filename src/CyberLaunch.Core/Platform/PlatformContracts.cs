@@ -33,7 +33,47 @@ public sealed record IconBitmapData(int Width, int Height, int Stride, byte[] Bg
 
 public sealed record DetectedBrowserInfo(string Name, string ExecutablePath, string? Arguments);
 
-public sealed record ActionExecutionResult(bool Success, string? ErrorMessage);
+public enum ActionFailureKind
+{
+    None,
+    TargetNotFound,
+    InvalidTarget,
+    AccessDenied,
+    ExecutionError
+}
+
+public sealed record ActionExecutionResult(
+    bool Success,
+    string? ErrorMessage,
+    ActionFailureKind FailureKind = ActionFailureKind.None,
+    string? Target = null);
+
+public sealed record HotkeyRegistrationResult(
+    string HotkeyText,
+    bool IsRegistered,
+    int Win32ErrorCode = 0,
+    string? ErrorReasonKey = null);
+
+public enum SliceValidationStatus
+{
+    Valid,
+    Remapped,
+    MissingTarget,
+    MissingIcon,
+    InvalidTarget
+}
+
+public sealed record SliceValidationResult(
+    SliceValidationStatus Status,
+    string? ResolvedTarget = null,
+    string? RemappedFrom = null,
+    string? Detail = null);
+
+public interface ISliceTargetValidator
+{
+    SliceValidationResult ValidateSlice(SliceItem item);
+    bool TryRemapForeignUserPath(string rawPath, out string remappedPath);
+}
 
 public enum TaskbarAppSource
 {
@@ -69,6 +109,7 @@ public interface IWinKeyHookService : IDisposable
 public interface IGlobalHotkeyService : IDisposable
 {
     event EventHandler? HotkeyPressed;
+    IReadOnlyList<HotkeyRegistrationResult> SyncHotkeys(nint windowHandle, IReadOnlyList<HotkeyDescriptor> descriptors);
     bool Register(nint windowHandle, HotkeyDescriptor descriptor);
     void Unregister();
     bool ProcessMessage(int msg, nint wParam);
@@ -124,4 +165,5 @@ public interface IWindowPositioner
     void ApplyToolWindowStyle(nint hwnd);
     void SetPhysicalBounds(nint hwnd, RectPx boundsPx, bool topmost = true, bool activate = false);
     void BringToFront(nint hwnd);
+    void SetDwmTransitionsDisabled(nint hwnd, bool disabled);
 }
