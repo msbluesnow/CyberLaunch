@@ -81,7 +81,7 @@ if ($existingProcs.Count -gt 0) {
     Start-Sleep -Milliseconds 300
 }
 
-$initialLines = Read-LogLinesSafe -Path $LogPath
+$initialLines = @(Read-LogLinesSafe -Path $LogPath)
 $initialLineCount = $initialLines.Length
 
 $proc = $null
@@ -101,12 +101,15 @@ try {
     $newLines = @()
 
     while ((Get-Date) -lt $deadline) {
-        $allLines = Read-LogLinesSafe -Path $LogPath
+        $allLines = @(Read-LogLinesSafe -Path $LogPath)
         if ($allLines.Length -gt $initialLineCount) {
-            $newLines = $allLines[$initialLineCount..($allLines.Length - 1)]
+            $newLines = @($allLines[$initialLineCount..($allLines.Length - 1)])
             foreach ($line in $newLines) {
-                if ($null -eq $coldStartMs -and $line -match 'COLD_START_MS[=:\s]+([0-9]+(?:\.[0-9]+)?)') {
-                    $coldStartMs = [double]::Parse($Matches[1], [System.Globalization.CultureInfo]::InvariantCulture)
+                if ($null -eq $coldStartMs) {
+                    $m = [regex]::Match($line, 'COLD_START_MS[=:\s]+([0-9]+(?:\.[0-9]+)?)')
+                    if ($m.Success) {
+                        $coldStartMs = [double]::Parse($m.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)
+                    }
                 }
                 if ($line -match 'SMOKE_CYCLES_DONE') {
                     $smokeSeen = $true
@@ -121,12 +124,15 @@ try {
         $proc.Refresh()
         if ($proc.HasExited) {
             # Re-read log one last time in case it flushed right before exit
-            $allLines = Read-LogLinesSafe -Path $LogPath
+            $allLines = @(Read-LogLinesSafe -Path $LogPath)
             if ($allLines.Length -gt $initialLineCount) {
-                $newLines = $allLines[$initialLineCount..($allLines.Length - 1)]
+                $newLines = @($allLines[$initialLineCount..($allLines.Length - 1)])
                 foreach ($line in $newLines) {
-                    if ($null -eq $coldStartMs -and $line -match 'COLD_START_MS[=:\s]+([0-9]+(?:\.[0-9]+)?)') {
-                        $coldStartMs = [double]::Parse($Matches[1], [System.Globalization.CultureInfo]::InvariantCulture)
+                    if ($null -eq $coldStartMs) {
+                        $m = [regex]::Match($line, 'COLD_START_MS[=:\s]+([0-9]+(?:\.[0-9]+)?)')
+                        if ($m.Success) {
+                            $coldStartMs = [double]::Parse($m.Groups[1].Value, [System.Globalization.CultureInfo]::InvariantCulture)
+                        }
                     }
                     if ($line -match 'SMOKE_CYCLES_DONE') {
                         $smokeSeen = $true
