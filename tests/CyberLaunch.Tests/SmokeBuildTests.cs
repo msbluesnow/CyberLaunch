@@ -11,7 +11,7 @@ public sealed class SmokeBuildTests
     public void DefaultConfig_HasEightHybridSlots()
     {
         var config = DefaultConfigFactory.CreateDefault();
-        Assert.Equal(2, config.SchemaVersion);
+        Assert.Equal(3, config.SchemaVersion);
         Assert.Equal(8, config.RootMenu.Slices.Count);
         Assert.Equal(4, config.RootMenu.Slices.Count(s => s.ActionType == ActionType.Empty));
         Assert.Equal(0.0, config.Theme.BackdropDimOpacity);
