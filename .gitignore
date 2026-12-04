@@ -9,6 +9,7 @@ obj/
 TestResults/
 BenchmarkDotNet.Artifacts/
 publish/
+artifacts/
 
 # Rust / Cargo
 target/
