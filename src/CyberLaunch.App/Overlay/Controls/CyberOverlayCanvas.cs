@@ -12,8 +12,26 @@ namespace CyberLaunch.App.Overlay.Controls;
 
 public sealed class SlotIndexEventArgs : EventArgs
 {
-    public SlotIndexEventArgs(int slotIndex) => SlotIndex = slotIndex;
+    public SlotIndexEventArgs(int slotIndex, bool runAsAdmin = false)
+    {
+        SlotIndex = slotIndex;
+        RunAsAdmin = runAsAdmin;
+    }
+
     public int SlotIndex { get; }
+    public bool RunAsAdmin { get; }
+}
+
+public sealed class SlotReorderedEventArgs : EventArgs
+{
+    public SlotReorderedEventArgs(int fromIndex, int toIndex)
+    {
+        FromIndex = fromIndex;
+        ToIndex = toIndex;
+    }
+
+    public int FromIndex { get; }
+    public int ToIndex { get; }
 }
 
 public sealed class SlotFilesDroppedEventArgs : EventArgs
@@ -120,6 +138,13 @@ public class CyberOverlayCanvas : FrameworkElement
             typeof(CyberOverlayCanvas),
             new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender, OnVisualInputChanged));
 
+    public static readonly DependencyProperty ShowSearchButtonProperty =
+        DependencyProperty.Register(
+            nameof(ShowSearchButton),
+            typeof(bool),
+            typeof(CyberOverlayCanvas),
+            new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender, OnVisualInputChanged));
+
     public MenuNode? MenuNode
     {
         get => (MenuNode?)GetValue(MenuNodeProperty);
@@ -186,14 +211,23 @@ public class CyberOverlayCanvas : FrameworkElement
         set => SetValue(DisableAllAnimationsProperty, value);
     }
 
+    public bool ShowSearchButton
+    {
+        get => (bool)GetValue(ShowSearchButtonProperty);
+        set => SetValue(ShowSearchButtonProperty, value);
+    }
+
     internal bool AllowFlickRelease { get; set; }
 
     public event EventHandler<SlotIndexEventArgs>? SlotInvoked;
     public event EventHandler<SlotIndexEventArgs>? SlotSelected;
     public event EventHandler<SlotIndexEventArgs>? EmptySlotInvoked;
+    public event EventHandler<SlotIndexEventArgs>? EditSlotRequested;
+    public event EventHandler<SlotReorderedEventArgs>? SlotReordered;
     public event EventHandler? CenterHubClicked;
     public event EventHandler? BackRequested;
     public event EventHandler? SettingsRequested;
+    public event EventHandler? SearchRequested;
     public event EventHandler? DismissRequested;
     public event EventHandler<SlotFilesDroppedEventArgs>? SlotFilesDropped;
 
@@ -252,12 +286,15 @@ public class CyberOverlayCanvas : FrameworkElement
         }
     }
 
-    protected void RaiseSlotInvoked(int index) => SlotInvoked?.Invoke(this, new SlotIndexEventArgs(index));
+    protected void RaiseSlotInvoked(int index, bool runAsAdmin = false) => SlotInvoked?.Invoke(this, new SlotIndexEventArgs(index, runAsAdmin));
     protected void RaiseSlotSelected(int index) => SlotSelected?.Invoke(this, new SlotIndexEventArgs(index));
     protected void RaiseEmptySlotInvoked(int index) => EmptySlotInvoked?.Invoke(this, new SlotIndexEventArgs(index));
+    protected void RaiseEditSlotRequested(int index) => EditSlotRequested?.Invoke(this, new SlotIndexEventArgs(index));
+    protected void RaiseSlotReordered(int fromIndex, int toIndex) => SlotReordered?.Invoke(this, new SlotReorderedEventArgs(fromIndex, toIndex));
     protected void RaiseCenterHubClicked() => CenterHubClicked?.Invoke(this, EventArgs.Empty);
     protected void RaiseBackRequested() => BackRequested?.Invoke(this, EventArgs.Empty);
     protected void RaiseSettingsRequested() => SettingsRequested?.Invoke(this, EventArgs.Empty);
+    protected void RaiseSearchRequested() => SearchRequested?.Invoke(this, EventArgs.Empty);
     protected void RaiseDismissRequested() => DismissRequested?.Invoke(this, EventArgs.Empty);
     protected void RaiseSlotFilesDropped(int index, string[] paths) =>
         SlotFilesDropped?.Invoke(this, new SlotFilesDroppedEventArgs(index, paths));

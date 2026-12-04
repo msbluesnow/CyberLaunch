@@ -23,9 +23,10 @@ public static class ConfigJsonOptions
 
 public sealed class AppConfig
 {
-    public int SchemaVersion { get; set; } = 3;
+    public int SchemaVersion { get; set; } = 4;
     public string UiLanguage { get; set; } = "auto";
     public ActivationConfig Activation { get; set; } = new();
+    public SearchConfig Search { get; set; } = new();
     public DisplayConfig Display { get; set; } = new();
     public LayoutConfig Layout { get; set; } = new();
     public ThemeConfig Theme { get; set; } = new();
@@ -59,6 +60,26 @@ public sealed class ActivationConfig
     public bool DismissOnDeactivate { get; set; } = true;
 }
 
+public sealed class SearchConfig
+{
+    public bool Enabled { get; set; } = true;
+    public List<string> Hotkeys { get; set; } = [];
+    public string FileSearchPrefix { get; set; } = "/";
+    public bool UseEverythingIpc { get; set; } = true;
+    public bool UseWindowsSearchFallback { get; set; } = true;
+    public int MaxResults { get; set; } = 8;
+
+    public SearchConfig Clone() => new()
+    {
+        Enabled = Enabled,
+        Hotkeys = [.. Hotkeys],
+        FileSearchPrefix = FileSearchPrefix,
+        UseEverythingIpc = UseEverythingIpc,
+        UseWindowsSearchFallback = UseWindowsSearchFallback,
+        MaxResults = MaxResults
+    };
+}
+
 public sealed class DisplayConfig
 {
     private bool _disableAllAnimations;
@@ -81,30 +102,20 @@ public sealed class DisplayConfig
     public bool ReducedMotion
     {
         get => _disableAllAnimations;
-        set
-        {
-            if (value)
-            {
-                _disableAllAnimations = true;
-            }
-            else
-            {
-                _disableAllAnimations = false;
-            }
-        }
+        set => _disableAllAnimations = value;
     }
 }
 
 public sealed class LayoutConfig
 {
-    public LayoutMode Mode { get; set; } = LayoutMode.RadialWheel;
+    public LayoutMode Mode { get; set; } = LayoutMode.CircularWheel;
     public ItemShape ItemShape { get; set; } = ItemShape.Sector;
-    public double OuterRadiusDip { get; set; } = 188;
-    public double InnerRadiusDip { get; set; } = 50;
+    public double OuterRadiusDip { get; set; } = 190;
+    public double InnerRadiusDip { get; set; } = 52;
     public double NodeSizeDip { get; set; } = 64;
-    public double ItemGapDip { get; set; } = 10;
+    public double ItemGapDip { get; set; } = 8;
     public double AngularGapDeg { get; set; } = 4.0;
-    public double CornerRadiusDip { get; set; } = 14;
+    public double CornerRadiusDip { get; set; } = 10;
     public double StartAngleOffsetDeg { get; set; } = 0;
     public EdgeSide EdgeSide { get; set; } = EdgeSide.Bottom;
     public EdgeAlignment EdgeAlignment { get; set; } = EdgeAlignment.Center;
@@ -145,6 +156,7 @@ public sealed class ThemeConfig
     public double FontSizeDip { get; set; } = 12;
     public LabelMode LabelMode { get; set; } = LabelMode.IconAndLabel;
     public double BackdropDimOpacity { get; set; } = 0.0;
+    public bool ShowDigitBadges { get; set; } = true;
 
     public ThemeConfig Clone() => new()
     {
@@ -159,7 +171,8 @@ public sealed class ThemeConfig
         FontFamily = FontFamily,
         FontSizeDip = FontSizeDip,
         LabelMode = LabelMode,
-        BackdropDimOpacity = BackdropDimOpacity
+        BackdropDimOpacity = BackdropDimOpacity,
+        ShowDigitBadges = ShowDigitBadges
     };
 }
 
@@ -187,6 +200,7 @@ public sealed class SliceItem
     public string Arguments { get; set; } = string.Empty;
     public string WorkingDirectory { get; set; } = string.Empty;
     public string? IconPath { get; set; }
+    public string? VectorIconKey { get; set; }
     public string? AccentOverride { get; set; }
     public List<SliceItem>? Children { get; set; }
 
@@ -199,6 +213,7 @@ public sealed class SliceItem
         Arguments = Arguments,
         WorkingDirectory = WorkingDirectory,
         IconPath = IconPath,
+        VectorIconKey = VectorIconKey,
         AccentOverride = AccentOverride,
         Children = Children?.Select(c => c.Clone()).ToList()
     };

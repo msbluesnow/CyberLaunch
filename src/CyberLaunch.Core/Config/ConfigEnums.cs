@@ -29,9 +29,17 @@ public enum OverlayPlacement
 
 public enum LayoutMode
 {
-    RadialWheel,
-    EdgeArc,
-    EdgeBar
+    CircularWheel = 0,
+    AdaptivePolygon = 1,
+
+    /// <summary>Legacy v1–v3 alias; normalized to CircularWheel.</summary>
+    RadialWheel = 2,
+
+    /// <summary>Legacy v1–v3 edge mode; normalized to CircularWheel.</summary>
+    EdgeArc = 3,
+
+    /// <summary>Legacy v1–v3 edge mode; normalized to CircularWheel.</summary>
+    EdgeBar = 4
 }
 
 public enum ItemShape

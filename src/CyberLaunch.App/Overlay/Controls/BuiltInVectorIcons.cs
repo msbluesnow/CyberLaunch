@@ -4,9 +4,11 @@ using CyberLaunch.Core.Config;
 
 namespace CyberLaunch.App.Overlay.Controls;
 
+public sealed record VectorIconEntry(string Key, string LocalizationKey, StreamGeometry Geometry);
+
 /// <summary>
 /// Provides frozen 24x24 vector <see cref="StreamGeometry"/> icons for built-in actions,
-/// system commands, and overlay chrome controls with zero allocation during render.
+/// system commands, overlay chrome controls, and curated slot/submenu icon gallery with zero allocation during render.
 /// </summary>
 public static class BuiltInVectorIcons
 {
@@ -27,9 +29,14 @@ public static class BuiltInVectorIcons
         Polyline(ctx, false, (9, 6.5), (15, 12), (9, 17.5));
     });
 
+    public static StreamGeometry SearchGlass { get; } = Create(ctx =>
+    {
+        Circle(ctx, 10.5, 10.5, 6.2);
+        Line(ctx, 15.1, 15.1, 20.0, 20.0);
+    });
+
     public static StreamGeometry SettingsGear { get; } = Create(ctx =>
     {
-        // 8-tooth gear contour around (12, 12)
         const double cx = 12;
         const double cy = 12;
         const double rOuter = 9.2;
@@ -75,10 +82,8 @@ public static class BuiltInVectorIcons
     {
         Circle(ctx, 12, 12, 8.5);
         Line(ctx, 3.5, 12, 20.5, 12);
-        // Left meridian arc
         ctx.BeginFigure(new Point(12, 3.5), false, false);
         ctx.ArcTo(new Point(12, 20.5), new Size(4.2, 8.5), 0, false, SweepDirection.Counterclockwise, true, false);
-        // Right meridian arc
         ctx.BeginFigure(new Point(12, 3.5), false, false);
         ctx.ArcTo(new Point(12, 20.5), new Size(4.2, 8.5), 0, false, SweepDirection.Clockwise, true, false);
     });
@@ -158,11 +163,121 @@ public static class BuiltInVectorIcons
         Polyline(ctx, false, (9.8, 15.5), (6.5, 15.5), (6.5, 18.8));
     });
 
+    // Curated gallery vector icons for submenus & custom slots
+    public static StreamGeometry GalleryCode { get; } = Create(ctx =>
+    {
+        Polyline(ctx, false, (8.5, 7.5), (4.0, 12.0), (8.5, 16.5));
+        Polyline(ctx, false, (15.5, 7.5), (20.0, 12.0), (15.5, 16.5));
+        Line(ctx, 13.5, 5.5, 10.5, 18.5);
+    });
+
+    public static StreamGeometry GalleryGames { get; } = Create(ctx =>
+    {
+        RoundedRect(ctx, 3.0, 7.0, 18.0, 10.5, 4.5);
+        Line(ctx, 6.5, 12.2, 10.5, 12.2);
+        Line(ctx, 8.5, 10.2, 8.5, 14.2);
+        Circle(ctx, 15.4, 11.0, 0.9);
+        Circle(ctx, 17.6, 13.3, 0.9);
+    });
+
+    public static StreamGeometry GalleryMedia { get; } = Create(ctx =>
+    {
+        Circle(ctx, 12, 12, 8.5);
+        Polyline(ctx, true, (9.8, 8.2), (16.6, 12.0), (9.8, 15.8));
+    });
+
+    public static StreamGeometry GalleryTools { get; } = Create(ctx =>
+    {
+        Polyline(ctx, false, (14.5, 5.0), (19.0, 9.5), (9.5, 19.0), (5.0, 14.5), (14.5, 5.0));
+        Line(ctx, 11.5, 8.0, 16.0, 12.5);
+    });
+
+    public static StreamGeometry GalleryWork { get; } = Create(ctx =>
+    {
+        RoundedRect(ctx, 3.5, 7.5, 17.0, 12.0, 2.2);
+        Polyline(ctx, false, (9.0, 7.5), (9.0, 5.0), (15.0, 5.0), (15.0, 7.5));
+        Line(ctx, 3.5, 12.5, 20.5, 12.5);
+    });
+
+    public static StreamGeometry GalleryChat { get; } = Create(ctx =>
+    {
+        Polyline(ctx, true,
+            (4.0, 5.0),
+            (20.0, 5.0),
+            (20.0, 16.0),
+            (10.5, 16.0),
+            (6.0, 19.5),
+            (6.0, 16.0),
+            (4.0, 16.0));
+        Line(ctx, 8.0, 9.2, 16.0, 9.2);
+        Line(ctx, 8.0, 12.4, 13.5, 12.4);
+    });
+
+    public static StreamGeometry GalleryShield { get; } = Create(ctx =>
+    {
+        Polyline(ctx, true,
+            (12.0, 3.5),
+            (19.5, 6.5),
+            (19.5, 12.5),
+            (12.0, 20.5),
+            (4.5, 12.5),
+            (4.5, 6.5));
+        Polyline(ctx, false, (8.8, 12.0), (11.2, 14.4), (15.6, 9.6));
+    });
+
+    public static StreamGeometry GalleryStar { get; } = Create(ctx =>
+    {
+        var pts = new (double X, double Y)[10];
+        for (var i = 0; i < 10; i++)
+        {
+            var r = i % 2 == 0 ? 8.8 : 4.0;
+            var angle = (i * 36.0) * Math.PI / 180.0;
+            pts[i] = (12.0 + r * Math.Sin(angle), 12.0 - r * Math.Cos(angle));
+        }
+        Polyline(ctx, true, pts);
+    });
+
+    public static IReadOnlyList<VectorIconEntry> SlotIcons { get; } =
+    [
+        new("folder", "icons.folder", OpenFolder),
+        new("code", "icons.code", GalleryCode),
+        new("games", "icons.games", GalleryGames),
+        new("browsers", "icons.browsers", OpenUrl),
+        new("media", "icons.media", GalleryMedia),
+        new("system", "icons.system", SettingsGear),
+        new("tools", "icons.tools", GalleryTools),
+        new("work", "icons.work", GalleryWork),
+        new("chat", "icons.chat", GalleryChat),
+        new("terminal", "icons.terminal", SystemRunDialog),
+        new("shield", "icons.shield", GalleryShield),
+        new("star", "icons.star", GalleryStar)
+    ];
+
+    private static readonly Dictionary<string, StreamGeometry> SlotIconMap =
+        SlotIcons.ToDictionary(e => e.Key, e => e.Geometry, StringComparer.OrdinalIgnoreCase);
+
+    public static bool TryGetByKey(string? key, out StreamGeometry geometry)
+    {
+        if (!string.IsNullOrWhiteSpace(key) && SlotIconMap.TryGetValue(key.Trim(), out var found))
+        {
+            geometry = found;
+            return true;
+        }
+
+        geometry = EmptyPlus;
+        return false;
+    }
+
     public static StreamGeometry GetIconForSlice(SliceItem? item)
     {
         if (item is null)
         {
             return EmptyPlus;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.VectorIconKey) && TryGetByKey(item.VectorIconKey, out var customVector))
+        {
+            return customVector;
         }
 
         return item.ActionType switch

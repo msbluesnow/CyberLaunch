@@ -31,7 +31,21 @@ public enum HitRegionKind
     Slice,
     CenterHub,
     BackButton,
-    SettingsButton
+    SettingsButton,
+    SearchButton
+}
+
+public enum PolygonPatternKind
+{
+    Circular,
+    TriangleShields,
+    SquareGrid2x2,
+    PentagonShields,
+    HexHoneycomb,
+    SquareGrid3x3,
+    RectGrid4x3,
+    SquareGrid4x4,
+    RegularPolygonTrapezoids
 }
 
 public readonly record struct HitTestResult(HitRegionKind Region, int SlotIndex)
@@ -65,6 +79,9 @@ public sealed class HubGeometry
     public required RectDip Bounds { get; init; }
     public required RectDip BackButtonBounds { get; init; }
     public required RectDip SettingsButtonBounds { get; init; }
+    public RectDip SearchButtonBounds { get; init; }
+    public IReadOnlyList<PointDip> PolygonVertices { get; init; } = [];
+    public double CornerRadiusDip { get; init; }
 }
 
 public sealed class LayoutGeometryResult
@@ -79,6 +96,7 @@ public sealed class LayoutGeometryResult
     public required LayoutMode Mode { get; init; }
     public required ItemShape RequestedShape { get; init; }
     public required ItemShape EffectiveShape { get; init; }
+    public PolygonPatternKind PatternKind { get; init; } = PolygonPatternKind.Circular;
     public required SizeDip CanvasSize { get; init; }
     public required PointDip Origin { get; init; }
     public required double EffectiveInnerRadiusDip { get; init; }

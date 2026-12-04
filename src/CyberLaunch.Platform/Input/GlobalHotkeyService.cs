@@ -23,6 +23,19 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
     }
 
     public event EventHandler? HotkeyPressed;
+    public event EventHandler? SearchHotkeyPressed;
+
+    public HotkeyGroupSyncResult SyncHotkeyGroups(
+        nint windowHandle,
+        IReadOnlyList<HotkeyDescriptor> wheelHotkeys,
+        IReadOnlyList<HotkeyDescriptor> searchHotkeys)
+    {
+        // Stage 0 stub (search-platform implements full 2-group registration).
+        _ = SearchHotkeyPressed;
+        var wheelResults = SyncHotkeys(windowHandle, wheelHotkeys);
+        var searchResults = (searchHotkeys ?? []).Select(d => new HotkeyRegistrationResult(d.CanonicalText, false)).ToList();
+        return new HotkeyGroupSyncResult(wheelResults, searchResults);
+    }
 
     public IReadOnlyList<HotkeyRegistrationResult> SyncHotkeys(nint windowHandle, IReadOnlyList<HotkeyDescriptor> descriptors)
     {

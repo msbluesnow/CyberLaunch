@@ -218,7 +218,7 @@ public sealed class ParametricLayoutEngine : IParametricLayoutEngine
 
             return new LayoutGeometryResult(HitTest)
             {
-                Mode = LayoutMode.RadialWheel,
+                Mode = config.Mode,
                 RequestedShape = config.ItemShape,
                 EffectiveShape = effectiveShape,
                 CanvasSize = new SizeDip(size, size),
@@ -259,7 +259,7 @@ public sealed class ParametricLayoutEngine : IParametricLayoutEngine
 
         return new LayoutGeometryResult(HitTest)
         {
-            Mode = LayoutMode.RadialWheel,
+            Mode = config.Mode,
             RequestedShape = config.ItemShape,
             EffectiveShape = effectiveShape,
             CanvasSize = new SizeDip(totalSize, totalSize),

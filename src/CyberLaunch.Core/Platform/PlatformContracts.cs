@@ -54,6 +54,10 @@ public sealed record HotkeyRegistrationResult(
     int Win32ErrorCode = 0,
     string? ErrorReasonKey = null);
 
+public sealed record HotkeyGroupSyncResult(
+    IReadOnlyList<HotkeyRegistrationResult> WheelResults,
+    IReadOnlyList<HotkeyRegistrationResult> SearchResults);
+
 public enum SliceValidationStatus
 {
     Valid,
@@ -109,6 +113,11 @@ public interface IWinKeyHookService : IDisposable
 public interface IGlobalHotkeyService : IDisposable
 {
     event EventHandler? HotkeyPressed;
+    event EventHandler? SearchHotkeyPressed;
+    HotkeyGroupSyncResult SyncHotkeyGroups(
+        nint windowHandle,
+        IReadOnlyList<HotkeyDescriptor> wheelHotkeys,
+        IReadOnlyList<HotkeyDescriptor> searchHotkeys);
     IReadOnlyList<HotkeyRegistrationResult> SyncHotkeys(nint windowHandle, IReadOnlyList<HotkeyDescriptor> descriptors);
     bool Register(nint windowHandle, HotkeyDescriptor descriptor);
     void Unregister();
@@ -137,6 +146,8 @@ public interface IMonitorService : IDisposable
 public interface IShellLauncher
 {
     ActionExecutionResult Execute(SliceItem item);
+    ActionExecutionResult Execute(SliceItem item, bool runAsAdmin);
+    ActionExecutionResult OpenContainingFolder(string targetPath);
 }
 
 public interface IBrowserDetector

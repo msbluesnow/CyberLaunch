@@ -24,8 +24,11 @@ public sealed unsafe class ShellLauncher : IShellLauncher
         _systemCommandExecutor = systemCommandExecutor ?? new SystemCommandExecutor(logger);
     }
 
-    public ActionExecutionResult Execute(SliceItem item)
+    public ActionExecutionResult Execute(SliceItem item) => Execute(item, runAsAdmin: false);
+
+    public ActionExecutionResult Execute(SliceItem item, bool runAsAdmin)
     {
+        _ = runAsAdmin; // Stage 0 stub (search-platform implements UAC RunAs elevation).
         if (item is null)
         {
             return new ActionExecutionResult(false, "Slice item is null.", ActionFailureKind.InvalidTarget);
@@ -276,6 +279,12 @@ public sealed unsafe class ShellLauncher : IShellLauncher
                 "SendInput did not inject all key events.",
                 ActionFailureKind.ExecutionError,
                 item.Target);
+    }
+
+    public ActionExecutionResult OpenContainingFolder(string targetPath)
+    {
+        // Stage 0 stub (search-platform implements explorer /select + .lnk resolution).
+        return new ActionExecutionResult(false, "Not implemented yet.", ActionFailureKind.ExecutionError, targetPath);
     }
 
     private static NativeMethods.INPUT CreateKeyInput(ushort vk, bool extended, bool keyUp)
