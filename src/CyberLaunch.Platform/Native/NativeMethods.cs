@@ -50,16 +50,34 @@ internal static unsafe class NativeMethods
     public const uint COINIT_APARTMENTTHREADED = 0x2;
     public const int S_OK = 0;
     public const int S_FALSE = 1;
+    public const int RPC_E_CHANGED_MODE = unchecked((int)0x80010106);
 
     public const uint SIGDN_NORMALDISPLAY = 0x00000000;
     public const uint SIGDN_DESKTOPABSOLUTEPARSING = 0x80028000;
     public const uint SIGDN_FILESYSPATH = 0x80058000;
+
+    public static readonly Guid IID_IShellItem = new("43826D1E-E718-42EE-BC55-A1E261C37BFE");
+    public static readonly Guid BHID_EnumItems = new("94F60519-2850-4924-AA5A-D15E84868039");
+    public static readonly Guid IID_IEnumShellItems = new("70629033-E363-4A28-A567-0DB78006E6D7");
+
+    public const int WM_COPYDATA = 0x004A;
+    public const uint SMTO_ABORTIFHUNG = 0x0002;
+    public const uint PM_REMOVE = 0x0001;
+    public const uint QS_ALLINPUT = 0x04FF;
+    public const uint WAIT_OBJECT_0 = 0x00000000;
+    public const uint WAIT_TIMEOUT = 0x00000102;
+    public const uint WAIT_FAILED = 0xFFFFFFFF;
+
+    public const uint SC_MANAGER_CONNECT = 0x0001;
+    public const uint SERVICE_QUERY_STATUS = 0x0004;
+    public const uint SERVICE_RUNNING = 0x00000004;
 
     public const uint SIIGBF_RESIZETOFIT = 0x00000000;
     public const uint SIIGBF_BIGGERSIZEOK = 0x00000001;
     public const uint SIIGBF_ICONONLY = 0x00000004;
 
     public static readonly nint HWND_TOPMOST = new(-1);
+    public static readonly nint HWND_MESSAGE = new(-3);
     public static readonly nint HWND_TOP = nint.Zero;
 
     public const uint SWP_NOSIZE = 0x0001;
@@ -95,6 +113,55 @@ internal static unsafe class NativeMethods
     public delegate nint LowLevelHookProc(int nCode, nint wParam, nint lParam);
     public delegate bool MonitorEnumProc(nint hMonitor, nint hdcMonitor, RECT* lprcMonitor, nint dwData);
     public delegate bool EnumWindowsProc(nint hWnd, nint lParam);
+    public delegate nint WndProcDelegate(nint hWnd, uint msg, nint wParam, nint lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct COPYDATASTRUCT
+    {
+        public nint dwData;
+        public int cbData;
+        public nint lpData;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WNDCLASSEXW
+    {
+        public uint cbSize;
+        public uint style;
+        public nint lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public nint hInstance;
+        public nint hIcon;
+        public nint hCursor;
+        public nint hbrBackground;
+        public string? lpszMenuName;
+        public string lpszClassName;
+        public nint hIconSm;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSG
+    {
+        public nint hwnd;
+        public uint message;
+        public nint wParam;
+        public nint lParam;
+        public uint time;
+        public POINT pt;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SERVICE_STATUS
+    {
+        public uint dwServiceType;
+        public uint dwCurrentState;
+        public uint dwControlsAccepted;
+        public uint dwWin32ExitCode;
+        public uint dwServiceSpecificExitCode;
+        public uint dwCheckPoint;
+        public uint dwWaitHint;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct SIZE
@@ -467,6 +534,126 @@ internal static unsafe class NativeMethods
         nint pbc,
         ref Guid riid,
         out nint ppv);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, nint hToken, out nint ppszPath);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern nint FindWindowW(string? lpClassName, string? lpWindowName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern nint SendMessageTimeoutW(
+        nint hWnd,
+        uint Msg,
+        nint wParam,
+        nint lParam,
+        uint fuFlags,
+        uint uTimeout,
+        out nint lpdwResult);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern ushort RegisterClassExW(ref WNDCLASSEXW lpwcx);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnregisterClassW(string lpClassName, nint hInstance);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern nint CreateWindowExW(
+        uint dwExStyle,
+        string lpClassName,
+        string lpWindowName,
+        uint dwStyle,
+        int X,
+        int Y,
+        int nWidth,
+        int nHeight,
+        nint hWndParent,
+        nint hMenu,
+        nint hInstance,
+        nint lpParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DestroyWindow(nint hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern nint DefWindowProcW(nint hWnd, uint Msg, nint wParam, nint lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern int GetMessageW(out MSG lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PeekMessageW(out MSG lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool TranslateMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern nint DispatchMessageW(ref MSG lpMsg);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint MsgWaitForMultipleObjects(
+        uint nCount,
+        nint* pHandles,
+        [MarshalAs(UnmanagedType.Bool)] bool bWaitAll,
+        uint dwMilliseconds,
+        uint dwWakeMask);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern nint OpenSCManagerW(string? lpMachineName, string? lpDatabaseName, uint dwDesiredAccess);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern nint OpenServiceW(nint hSCManager, string lpServiceName, uint dwDesiredAccess);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool QueryServiceStatus(nint hService, out SERVICE_STATUS lpServiceStatus);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CloseServiceHandle(nint hSCObject);
+}
+
+[ComImport]
+[Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IShellItem
+{
+    [PreserveSig]
+    int BindToHandler(nint pbc, ref Guid bhid, ref Guid riid, out nint ppv);
+
+    [PreserveSig]
+    int GetParent(out nint ppsi);
+
+    [PreserveSig]
+    int GetDisplayName(uint sigdnName, out nint ppszName);
+
+    [PreserveSig]
+    int GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+
+    [PreserveSig]
+    int Compare(nint psi, uint hint, out int piOrder);
+}
+
+[ComImport]
+[Guid("70629033-E363-4A28-A567-0DB78006E6D7")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IEnumShellItems
+{
+    [PreserveSig]
+    int Next(uint celt, out nint rgelt, out uint pceltFetched);
+
+    [PreserveSig]
+    int Skip(uint celt);
+
+    [PreserveSig]
+    int Reset();
+
+    [PreserveSig]
+    int Clone(out nint ppenum);
 }
 
 [ComImport]

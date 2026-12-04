@@ -28,7 +28,6 @@ public sealed unsafe class ShellLauncher : IShellLauncher
 
     public ActionExecutionResult Execute(SliceItem item, bool runAsAdmin)
     {
-        _ = runAsAdmin; // Stage 0 stub (search-platform implements UAC RunAs elevation).
         if (item is null)
         {
             return new ActionExecutionResult(false, "Slice item is null.", ActionFailureKind.InvalidTarget);
@@ -38,7 +37,7 @@ public sealed unsafe class ShellLauncher : IShellLauncher
         {
             return item.ActionType switch
             {
-                ActionType.LaunchApp => LaunchApp(item),
+                ActionType.LaunchApp => LaunchApp(item, runAsAdmin),
                 ActionType.OpenFolder => OpenFolder(item),
                 ActionType.OpenUrl => OpenUrl(item),
                 ActionType.SystemCommand => ExecuteSystemCommand(item),
@@ -60,12 +59,17 @@ public sealed unsafe class ShellLauncher : IShellLauncher
                     item.Target)
             };
         }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            _logger?.Info($"Launch cancelled by user (UAC declined) for slice '{item.Label}'.");
+            return new ActionExecutionResult(true, null);
+        }
         catch (Win32Exception ex)
         {
             var failureKind = ex.NativeErrorCode switch
             {
                 2 or 3 or 1155 => ActionFailureKind.TargetNotFound,
-                5 or 1223 => ActionFailureKind.AccessDenied,
+                5 => ActionFailureKind.AccessDenied,
                 _ => ActionFailureKind.ExecutionError
             };
 
@@ -85,7 +89,7 @@ public sealed unsafe class ShellLauncher : IShellLauncher
         }
     }
 
-    private ActionExecutionResult LaunchApp(SliceItem item)
+    private ActionExecutionResult LaunchApp(SliceItem item, bool runAsAdmin)
     {
         if (string.IsNullOrWhiteSpace(item.Target))
         {
@@ -97,7 +101,8 @@ public sealed unsafe class ShellLauncher : IShellLauncher
         }
 
         var (resolvedTarget, defaultArgs) = ShellTargetResolver.ResolveAppTarget(item.Target, _browserDetector);
-        if (!resolvedTarget.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) &&
+        var isShellTarget = resolvedTarget.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
+        if (!isShellTarget &&
             !resolvedTarget.Equals("AUTO_DEFAULT_BROWSER", StringComparison.OrdinalIgnoreCase))
         {
             var existsOnDisk = File.Exists(resolvedTarget) ||
@@ -120,7 +125,7 @@ public sealed unsafe class ShellLauncher : IShellLauncher
             : defaultArgs ?? string.Empty;
 
         ProcessStartInfo psi;
-        if (resolvedTarget.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+        if (isShellTarget)
         {
             psi = new ProcessStartInfo
             {
@@ -137,6 +142,11 @@ public sealed unsafe class ShellLauncher : IShellLauncher
                 Arguments = args,
                 UseShellExecute = true
             };
+
+            if (runAsAdmin)
+            {
+                psi.Verb = "runas";
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(item.WorkingDirectory))
@@ -283,8 +293,119 @@ public sealed unsafe class ShellLauncher : IShellLauncher
 
     public ActionExecutionResult OpenContainingFolder(string targetPath)
     {
-        // Stage 0 stub (search-platform implements explorer /select + .lnk resolution).
-        return new ActionExecutionResult(false, "Not implemented yet.", ActionFailureKind.ExecutionError, targetPath);
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            return new ActionExecutionResult(false, "Target path is empty.", ActionFailureKind.InvalidTarget, targetPath);
+        }
+
+        var expanded = Environment.ExpandEnvironmentVariables(targetPath.Trim()).Trim('"').Trim();
+        if (string.IsNullOrWhiteSpace(expanded))
+        {
+            return new ActionExecutionResult(false, "Target path is empty.", ActionFailureKind.InvalidTarget, targetPath);
+        }
+
+        try
+        {
+            if (expanded.Equals("AUTO_DEFAULT_BROWSER", StringComparison.OrdinalIgnoreCase))
+            {
+                var browser = _browserDetector.DetectDefaultBrowser();
+                var browserExe = ShellTargetResolver.ResolveExecutableOnSystem(browser.ExecutablePath) ?? browser.ExecutablePath;
+                if (!string.IsNullOrWhiteSpace(browserExe) && File.Exists(browserExe))
+                {
+                    return StartExplorerSelect(browserExe);
+                }
+            }
+
+            if (expanded.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+            {
+                return new ActionExecutionResult(
+                    false,
+                    $"Virtual shell target has no containing folder on disk: {expanded}",
+                    ActionFailureKind.InvalidTarget,
+                    expanded);
+            }
+
+            if (expanded.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && File.Exists(expanded))
+            {
+                var resolvedLink = ShellLinkResolver.TryResolve(expanded);
+                if (resolvedLink is { } link && !string.IsNullOrWhiteSpace(link.TargetPath))
+                {
+                    var linkTarget = Environment.ExpandEnvironmentVariables(link.TargetPath.Trim()).Trim('"').Trim();
+                    if (File.Exists(linkTarget))
+                    {
+                        return StartExplorerSelect(linkTarget);
+                    }
+                }
+
+                return StartExplorerSelect(expanded);
+            }
+
+            if (Directory.Exists(expanded))
+            {
+                var dirArg = expanded.Length > 3
+                    ? expanded.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    : expanded;
+                using var dirProc = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dirArg}\"")
+                {
+                    UseShellExecute = true
+                });
+                return new ActionExecutionResult(true, null);
+            }
+
+            if (File.Exists(expanded))
+            {
+                return StartExplorerSelect(expanded);
+            }
+
+            var systemResolved = ShellTargetResolver.ResolveExecutableOnSystem(expanded);
+            if (systemResolved is null &&
+                !Path.IsPathRooted(expanded) &&
+                !expanded.Contains(Path.DirectorySeparatorChar) &&
+                !expanded.Contains(Path.AltDirectorySeparatorChar) &&
+                !Path.HasExtension(expanded))
+            {
+                systemResolved = ShellTargetResolver.ResolveExecutableOnSystem($"{expanded}.exe");
+            }
+
+            if (!string.IsNullOrWhiteSpace(systemResolved) && File.Exists(systemResolved))
+            {
+                return StartExplorerSelect(systemResolved);
+            }
+
+            _logger?.Warn($"Containing folder target not found: {expanded}");
+            return new ActionExecutionResult(
+                false,
+                $"Target not found: {expanded}",
+                ActionFailureKind.TargetNotFound,
+                expanded);
+        }
+        catch (Win32Exception ex)
+        {
+            var failureKind = ex.NativeErrorCode switch
+            {
+                2 or 3 or 1155 => ActionFailureKind.TargetNotFound,
+                5 => ActionFailureKind.AccessDenied,
+                _ => ActionFailureKind.ExecutionError
+            };
+
+            _logger?.Error($"Win32 error ({ex.NativeErrorCode}) opening containing folder for '{expanded}'.", ex);
+            return new ActionExecutionResult(false, ex.Message, failureKind, expanded);
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error($"Failed to open containing folder for '{expanded}'.", ex);
+            return new ActionExecutionResult(false, ex.Message, ActionFailureKind.ExecutionError, expanded);
+        }
+    }
+
+    private static ActionExecutionResult StartExplorerSelect(string filePath)
+    {
+        var fullPath = Path.GetFullPath(filePath);
+        using var proc = Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"")
+        {
+            UseShellExecute = true
+        });
+        return new ActionExecutionResult(true, null);
     }
 
     private static NativeMethods.INPUT CreateKeyInput(ushort vk, bool extended, bool keyUp)
