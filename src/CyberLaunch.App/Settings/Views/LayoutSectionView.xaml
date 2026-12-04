@@ -102,18 +102,23 @@
                 <Border Background="#1000E5FF"
                         BorderBrush="{StaticResource AccentCyanBorderBrush}"
                         BorderThickness="1"
-                        CornerRadius="14"
-                        Padding="12,6"
+                        CornerRadius="12"
+                        Padding="12,7"
                         Margin="0,14,0,0"
-                        HorizontalAlignment="Left">
-                    <StackPanel Orientation="Horizontal">
-                        <Ellipse Width="6" Height="6" Fill="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <TextBlock Text="{Binding ActivePatternText}"
+                        HorizontalAlignment="Stretch">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse Grid.Column="0" Width="6" Height="6" Fill="{StaticResource AccentCyanBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding ActivePatternText}"
                                    Foreground="{StaticResource AccentCyanTextBrush}"
                                    FontSize="11.5"
                                    FontWeight="SemiBold"
                                    TextWrapping="Wrap" />
-                    </StackPanel>
+                    </Grid>
                 </Border>
             </StackPanel>
         </Border>
