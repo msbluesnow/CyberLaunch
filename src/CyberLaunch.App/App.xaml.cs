@@ -9,6 +9,8 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CyberLaunch.App.Localization;
 using CyberLaunch.App.Overlay;
+using CyberLaunch.App.Overlay.Controls;
+using CyberLaunch.App.Search;
 using CyberLaunch.App.Settings;
 using CyberLaunch.App.Tray;
 using CyberLaunch.Core.Config;
@@ -17,8 +19,10 @@ using CyberLaunch.Core.Geometry;
 using CyberLaunch.Core.Input;
 using CyberLaunch.Core.Localization;
 using CyberLaunch.Core.Platform;
+using CyberLaunch.Core.Search;
 using CyberLaunch.Platform.Display;
 using CyberLaunch.Platform.Input;
+using CyberLaunch.Platform.Search;
 using CyberLaunch.Platform.Shell;
 using CyberLaunch.Platform.Startup;
 using Microsoft.Win32;
@@ -52,6 +56,12 @@ public partial class App : Application
     private IConfigPortabilityService? _portabilityService;
     private IIconExtractor? _iconExtractor;
     private ITaskbarAppsDiscoveryService? _taskbarAppsDiscovery;
+    private IInstalledAppsProvider? _installedAppsProvider;
+    private IFileSearchProvider? _everythingProvider;
+    private IFileSearchProvider? _windowsSearchProvider;
+    private IHybridSearchEngine? _searchEngine;
+    private IconCacheService? _searchIconCache;
+    private SearchManager? _searchManager;
     private IAutoStartService? _autoStartService;
     private IParametricLayoutEngine? _layoutEngine;
     private IWinKeyHookService? _winKeyHookService;
@@ -64,6 +74,7 @@ public partial class App : Application
 
     private string _registeredHotkeysSignature = string.Empty;
     private IReadOnlyList<HotkeyRegistrationResult> _lastHotkeyResults = [];
+    private IReadOnlyList<HotkeyRegistrationResult> _lastSearchHotkeyResults = [];
     private bool _hotkeysPausedForRecording;
     private bool? _lastAutoStartEnabled;
     private bool _isAutomationMode;
@@ -161,6 +172,14 @@ public partial class App : Application
             _portabilityService = new ConfigPortabilityService(_sliceTargetValidator);
             _iconExtractor = new IconExtractor(_browserDetector, _logger);
             _taskbarAppsDiscovery = new TaskbarAppsDiscoveryService(_logger);
+            _installedAppsProvider = new InstalledAppsProvider(_logger);
+            _everythingProvider = new EverythingIpcProvider(_logger);
+            _windowsSearchProvider = new WindowsSearchProvider(_logger);
+            _searchEngine = new HybridSearchEngine(
+                _installedAppsProvider,
+                [_everythingProvider, _windowsSearchProvider],
+                _localizationService);
+            _searchIconCache = new IconCacheService(_iconExtractor, _logger);
             _autoStartService = new AutoStartService(_logger);
             _layoutEngine = new ParametricLayoutEngine();
 
@@ -174,8 +193,22 @@ public partial class App : Application
                 _logger,
                 Dispatcher);
             _overlayManager.OpenSettingsRequested += OnOverlayOpenSettingsRequested;
+            _overlayManager.SearchRequested += OnOverlaySearchRequested;
             _overlayManager.ActionInvoked += (_, _) => ScheduleIdleMemoryTrim();
             _overlayManager.ActionFailed += OnOverlayActionFailed;
+
+            _searchManager = new SearchManager(
+                _config,
+                _searchEngine,
+                _shellLauncher,
+                _monitorService,
+                _windowPositioner,
+                _searchIconCache,
+                _logger,
+                Dispatcher);
+            _searchManager.PinToWheelRequested += OnSearchPinToWheelRequested;
+            _searchManager.ActionFailed += OnSearchActionFailed;
+            _searchManager.Hidden += (_, _) => ScheduleIdleMemoryTrim();
 
             _messageWindow = CreateMessageWindow();
 
@@ -186,7 +219,8 @@ public partial class App : Application
 
             _globalHotkeyService = new GlobalHotkeyService(_logger);
             _globalHotkeyService.HotkeyPressed += OnTriggerToggleRequested;
-            ApplyCustomHotkeys(_config.Activation.CustomHotkeys, force: true);
+            _globalHotkeyService.SearchHotkeyPressed += OnSearchHotkeyToggleRequested;
+            ApplyCustomHotkeys(_config.Activation.CustomHotkeys, _config.Search.Enabled ? _config.Search.Hotkeys : [], force: true);
 
             _mouseButtonHookService = new MouseButtonHookService(_logger);
             _mouseButtonHookService.ActiveButton = _config.Activation.MouseSideButton;
@@ -195,6 +229,7 @@ public partial class App : Application
 
             _trayIconController = new TrayIconController(_config.Activation.InterceptWinKey);
             _trayIconController.OpenMenuRequested += (_, _) => ShowOverlayAndObserve();
+            _trayIconController.OpenSearchRequested += (_, _) => ShowSearchPalette();
             _trayIconController.OpenSettingsRequested += (_, _) => OpenSettingsWindow(null, -1);
             _trayIconController.ReloadConfigRequested += (_, _) => ReloadConfigFromDisk();
             _trayIconController.ToggleWinHookRequested += (_, _) => ToggleWinKeyHook();
@@ -310,8 +345,65 @@ public partial class App : Application
             return;
         }
 
+        _searchManager?.Hide();
         _overlayManager.Show();
         ObserveOverlayWindows();
+    }
+
+    private void ShowSearchPalette()
+    {
+        if (_cleanedUp || _searchManager is null || _config is null || !_config.Search.Enabled)
+        {
+            return;
+        }
+
+        _overlayManager?.Hide();
+        _searchManager.Show();
+        _logger?.Info("Quick Search palette opened.");
+    }
+
+    private void OnOverlaySearchRequested(object? sender, EventArgs e)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, ShowSearchPalette);
+    }
+
+    private void OnSearchHotkeyToggleRequested(object? sender, EventArgs e)
+    {
+        if (_cleanedUp || _searchManager is null || _hotkeysPausedForRecording || _config is null || !_config.Search.Enabled)
+        {
+            return;
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            ToggleSearchWithLogging();
+        }
+        else
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, ToggleSearchWithLogging);
+        }
+    }
+
+    private void ToggleSearchWithLogging()
+    {
+        if (_cleanedUp || _searchManager is null || _hotkeysPausedForRecording || _config is null || !_config.Search.Enabled)
+        {
+            return;
+        }
+
+        var wasVisible = _searchManager.IsVisible;
+        if (!wasVisible)
+        {
+            _overlayManager?.Hide();
+        }
+
+        _searchManager.Toggle();
+        _logger?.Info(wasVisible ? "Quick Search hidden by hotkey." : "Quick Search opened by hotkey.");
     }
 
     private void OnTriggerToggleRequested(object? sender, EventArgs e)
@@ -339,6 +431,11 @@ public partial class App : Application
         }
 
         var wasVisible = _overlayManager.IsVisible;
+        if (!wasVisible)
+        {
+            _searchManager?.Hide();
+        }
+
         _overlayManager.Toggle();
         ObserveOverlayWindows();
         _logger?.Info(wasVisible ? "Overlay hidden by trigger." : "Overlay opened by trigger.");
@@ -346,6 +443,55 @@ public partial class App : Application
         {
             ScheduleIdleMemoryTrim();
         }
+    }
+
+    private void OnSearchPinToWheelRequested(object? sender, SearchPinRequestedEventArgs e)
+    {
+        if (_cleanedUp || _config is null)
+        {
+            e.Outcome = SearchPinOutcome.Failed;
+            return;
+        }
+
+        var slices = _config.RootMenu.Slices;
+        var emptyIndex = -1;
+        for (var i = 0; i < slices.Count; i++)
+        {
+            if (slices[i].ActionType == ActionType.Empty)
+            {
+                emptyIndex = i;
+                break;
+            }
+        }
+
+        var pinnedSlice = e.Slice.Clone();
+        if (emptyIndex >= 0)
+        {
+            slices[emptyIndex] = pinnedSlice;
+        }
+        else if (slices.Count < ConfigValidator.MaxSlices)
+        {
+            slices.Add(pinnedSlice);
+        }
+        else
+        {
+            e.Outcome = SearchPinOutcome.WheelFull;
+            return;
+        }
+
+        ApplyAndSaveConfig(_config);
+        e.Outcome = SearchPinOutcome.Pinned;
+        _logger?.Info($"Pinned '{pinnedSlice.Label}' from Quick Search to wheel.");
+    }
+
+    private void OnSearchActionFailed(object? sender, SearchActionFailedEventArgs e)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        SurfaceLaunchError(e.Item.Title, e.Item.Target, e.Result, onBalloonClick: null);
     }
 
     private void OnOverlayOpenSettingsRequested(object? sender, OpenSettingsRequestedEventArgs e)
@@ -360,26 +506,32 @@ public partial class App : Application
             return;
         }
 
+        SurfaceLaunchError(
+            e.Item.Label,
+            e.Item.Target,
+            e.Result,
+            () => Dispatcher.BeginInvoke(() => OpenSettingsWindow(e.MenuPath, e.SlotIndex)));
+    }
+
+    private void SurfaceLaunchError(string rawLabel, string rawTarget, ActionExecutionResult result, Action? onBalloonClick)
+    {
         var loc = LocalizationManager.Instance;
-        var label = string.IsNullOrWhiteSpace(e.Item.Label) ? loc.Get("defaults.untitled") : e.Item.Label;
-        var target = string.IsNullOrWhiteSpace(e.Result.Target) ? e.Item.Target : e.Result.Target;
+        var label = string.IsNullOrWhiteSpace(rawLabel) ? loc.Get("defaults.untitled") : rawLabel;
+        var target = string.IsNullOrWhiteSpace(result.Target) ? rawTarget : result.Target;
 
         var title = loc.Format("tray.launchErrorTitle", label);
-        var body = e.Result.FailureKind switch
+        var body = result.FailureKind switch
         {
             ActionFailureKind.TargetNotFound => loc.Format("tray.launchErrorNotFound", target),
             ActionFailureKind.AccessDenied => loc.Format("tray.launchErrorAccessDenied", target),
-            _ => loc.Format("tray.launchErrorGeneric", e.Result.ErrorMessage ?? target)
+            _ => loc.Format("tray.launchErrorGeneric", result.ErrorMessage ?? target)
         };
 
-        _logger?.Warn($"Surfacing launch error for '{label}': {e.Result.FailureKind} ({e.Result.ErrorMessage})");
+        _logger?.Warn($"Surfacing launch error for '{label}': {result.FailureKind} ({result.ErrorMessage})");
 
         if (!_isAutomationMode)
         {
-            _trayIconController?.ShowErrorBalloon(
-                title,
-                body,
-                () => Dispatcher.BeginInvoke(() => OpenSettingsWindow(e.MenuPath, e.SlotIndex)));
+            _trayIconController?.ShowErrorBalloon(title, body, onBalloonClick);
         }
     }
 
@@ -422,7 +574,9 @@ public partial class App : Application
             getHotkeyStatuses: () => _lastHotkeyResults,
             setHotkeyRecordingPaused: SetHotkeyRecordingPaused,
             windowPositioner: _windowPositioner,
-            logFilePath: _logger?.LogFilePath);
+            logFilePath: _logger?.LogFilePath,
+            getSearchHotkeyStatuses: () => _lastSearchHotkeyResults,
+            isEverythingAvailable: () => _searchEngine?.IsEverythingAvailable ?? false);
 
         if (slotIndex >= 0 || (menuPath is not null && menuPath.Count > 0))
         {
@@ -468,6 +622,12 @@ public partial class App : Application
         }
 
         _overlayManager.ApplyConfig(_config);
+        _searchManager?.ApplyConfig(_config);
+
+        if (!_config.Search.Enabled)
+        {
+            _searchManager?.Hide();
+        }
 
         if (_winKeyHookService is not null && !_hotkeysPausedForRecording)
         {
@@ -481,7 +641,10 @@ public partial class App : Application
             _mouseButtonHookService.ActiveButton = _config.Activation.MouseSideButton;
         }
 
-        ApplyCustomHotkeys(_config.Activation.CustomHotkeys, force: false);
+        ApplyCustomHotkeys(
+            _config.Activation.CustomHotkeys,
+            _config.Search.Enabled ? _config.Search.Hotkeys : [],
+            force: false);
         SyncAutoStartIfChanged(_config.Activation.AutoStartWithWindows);
     }
 
@@ -496,6 +659,7 @@ public partial class App : Application
         {
             var reloaded = _configStore.Load();
             ApplyAndSaveConfig(reloaded);
+            _searchEngine?.InvalidateAppCache();
             _logger?.Info("Configuration reloaded from disk.");
         }
         catch (Exception ex)
@@ -539,20 +703,27 @@ public partial class App : Application
                 _winKeyHookService.IsEnabled = _config.Activation.InterceptWinKey;
             }
 
-            ApplyCustomHotkeys(_config.Activation.CustomHotkeys, force: true);
+            ApplyCustomHotkeys(
+                _config.Activation.CustomHotkeys,
+                _config.Search.Enabled ? _config.Search.Hotkeys : [],
+                force: true);
             _settingsWindow?.ViewModel.RefreshHotkeyStatuses();
         }
     }
 
-    private void ApplyCustomHotkeys(IReadOnlyList<string>? hotkeys, bool force)
+    private void ApplyCustomHotkeys(
+        IReadOnlyList<string>? wheelHotkeys,
+        IReadOnlyList<string>? searchHotkeys,
+        bool force)
     {
         if (_globalHotkeyService is null || _messageWindow is null || _messageWindow.Handle == nint.Zero)
         {
             return;
         }
 
-        var items = hotkeys ?? [];
-        var signature = string.Join("|", items);
+        var wheelItems = wheelHotkeys ?? [];
+        var searchItems = searchHotkeys ?? [];
+        var signature = $"{string.Join("|", wheelItems)}##{string.Join("|", searchItems)}";
         if (!force && !_hotkeysPausedForRecording &&
             string.Equals(_registeredHotkeysSignature, signature, StringComparison.OrdinalIgnoreCase))
         {
@@ -568,18 +739,28 @@ public partial class App : Application
 
         _registeredHotkeysSignature = signature;
 
-        var descriptors = new List<HotkeyDescriptor>(items.Count);
-        var invalidResults = new List<HotkeyRegistrationResult>();
+        var (wheelDescriptors, wheelInvalid) = ParseHotkeyList(wheelItems);
+        var (searchDescriptors, searchInvalid) = ParseHotkeyList(searchItems);
 
-        foreach (var raw in items)
+        var synced = _globalHotkeyService.SyncHotkeyGroups(_messageWindow.Handle, wheelDescriptors, searchDescriptors);
+        _lastHotkeyResults = CombineResults(synced.WheelResults, wheelInvalid);
+        _lastSearchHotkeyResults = CombineResults(synced.SearchResults, searchInvalid);
+    }
+
+    private static (List<HotkeyDescriptor> Valid, List<HotkeyRegistrationResult> Invalid) ParseHotkeyList(IReadOnlyList<string> rawList)
+    {
+        var valid = new List<HotkeyDescriptor>(rawList.Count);
+        var invalid = new List<HotkeyRegistrationResult>();
+
+        foreach (var raw in rawList)
         {
             if (HotkeyParser.TryParse(raw, out var descriptor))
             {
-                descriptors.Add(descriptor);
+                valid.Add(descriptor);
             }
             else if (!string.IsNullOrWhiteSpace(raw))
             {
-                invalidResults.Add(new HotkeyRegistrationResult(
+                invalid.Add(new HotkeyRegistrationResult(
                     raw.Trim(),
                     IsRegistered: false,
                     Win32ErrorCode: 0,
@@ -587,18 +768,22 @@ public partial class App : Application
             }
         }
 
-        var synced = _globalHotkeyService.SyncHotkeys(_messageWindow.Handle, descriptors);
-        if (invalidResults.Count == 0)
+        return (valid, invalid);
+    }
+
+    private static IReadOnlyList<HotkeyRegistrationResult> CombineResults(
+        IReadOnlyList<HotkeyRegistrationResult> synced,
+        List<HotkeyRegistrationResult> invalid)
+    {
+        if (invalid.Count == 0)
         {
-            _lastHotkeyResults = synced;
+            return synced;
         }
-        else
-        {
-            var combined = new List<HotkeyRegistrationResult>(synced.Count + invalidResults.Count);
-            combined.AddRange(synced);
-            combined.AddRange(invalidResults);
-            _lastHotkeyResults = combined;
-        }
+
+        var combined = new List<HotkeyRegistrationResult>(synced.Count + invalid.Count);
+        combined.AddRange(synced);
+        combined.AddRange(invalid);
+        return combined;
     }
 
     private void SyncAutoStartIfChanged(bool enabled)
@@ -630,16 +815,27 @@ public partial class App : Application
                 _overlayManager.Show();
                 await Task.Delay(140);
 
-                if (cycle == 0 && _overlayManager.Config.RootMenu.Slices.Count > 3 &&
-                    _overlayManager.Config.RootMenu.Slices[3].ActionType == ActionType.Submenu)
+                if (cycle == 0)
                 {
-                    _overlayManager.ViewModel.InvokeSlot(3);
-                    await Task.Delay(140);
-                    _overlayManager.ViewModel.GoBack();
-                    await Task.Delay(120);
+                    var subIdx = _overlayManager.Config.RootMenu.Slices.FindIndex(s => s.ActionType == ActionType.Submenu);
+                    if (subIdx >= 0)
+                    {
+                        _overlayManager.ViewModel.InvokeSlot(subIdx);
+                        await Task.Delay(140);
+                        _overlayManager.ViewModel.GoBack();
+                        await Task.Delay(120);
+                    }
                 }
 
                 _overlayManager.Hide();
+                await Task.Delay(120);
+            }
+
+            if (_searchManager is not null && _config?.Search.Enabled == true)
+            {
+                _searchManager.Show();
+                await Task.Delay(140);
+                _searchManager.Hide();
                 await Task.Delay(120);
             }
 
@@ -666,73 +862,70 @@ public partial class App : Application
             var originalConfig = _config.DeepClone();
             var originalLang = _localizationService?.ConfiguredLanguage ?? "auto";
 
-            // 1. RadialWheel (Cyber Cyan, 0ms instant mode)
-            var wheelCfg = originalConfig.DeepClone();
-            wheelCfg.Display.MonitorMode = MonitorMode.CursorMonitor;
-            wheelCfg.Display.Placement = OverlayPlacement.CenteredOnMonitor;
-            wheelCfg.Display.DisableAllAnimations = true;
-            wheelCfg.Layout = BuiltInPresets.LayoutPresets[0].Layout.Clone();
-            wheelCfg.Theme = BuiltInPresets.ThemePresets[0].Theme.Clone();
-            _overlayManager.ApplyConfig(wheelCfg);
-            _overlayManager.Show();
-            await Task.Delay(220);
-            var wheelWin = Windows.OfType<OverlayWindow>().FirstOrDefault(w => w.IsVisible);
-            if (wheelWin is not null)
-            {
-                wheelWin.Canvas.HoveredSlotIndex = 0;
-                wheelWin.Canvas.RefreshVisuals();
-                await Task.Delay(60);
-                CaptureOverlayWindow(wheelWin, Path.Combine(outputDir, "overlay-radial-wheel.png"));
-            }
-            _overlayManager.Hide();
-            await Task.Delay(100);
+            // 1. CircularWheel (6 slices)
+            await CaptureWheelSampleAsync(
+                originalConfig,
+                LayoutMode.CircularWheel,
+                sliceCount: 6,
+                cornerRadius: 10,
+                themePresetIndex: 0,
+                Path.Combine(outputDir, "overlay-circular-6.png"));
 
-            // 2. EdgeArc (Left Edge Fan)
-            var arcCfg = originalConfig.DeepClone();
-            arcCfg.Display.MonitorMode = MonitorMode.CursorMonitor;
-            arcCfg.Display.DisableAllAnimations = true;
-            arcCfg.Layout = BuiltInPresets.LayoutPresets[2].Layout.Clone();
-            arcCfg.Theme = BuiltInPresets.ThemePresets[1].Theme.Clone();
-            _overlayManager.ApplyConfig(arcCfg);
-            _overlayManager.Show();
-            await Task.Delay(220);
-            var arcWin = Windows.OfType<OverlayWindow>().FirstOrDefault(w => w.IsVisible);
-            if (arcWin is not null)
+            // 2. AdaptivePolygon showcase across key N = 3, 4, 5, 6, 8, 10, 12
+            int[] polyCounts = [3, 4, 5, 6, 8, 10, 12];
+            for (var idx = 0; idx < polyCounts.Length; idx++)
             {
-                arcWin.Canvas.HoveredSlotIndex = 2;
-                arcWin.Canvas.RefreshVisuals();
-                await Task.Delay(60);
-                CaptureOverlayWindow(arcWin, Path.Combine(outputDir, "overlay-edge-arc.png"));
+                var n = polyCounts[idx];
+                await CaptureWheelSampleAsync(
+                    originalConfig,
+                    LayoutMode.AdaptivePolygon,
+                    sliceCount: n,
+                    cornerRadius: n == 6 ? 4 : 8,
+                    themePresetIndex: n is 6 or 12 ? 0 : (n == 8 ? 1 : 0),
+                    Path.Combine(outputDir, $"overlay-poly-{n}.png"));
             }
-            _overlayManager.Hide();
-            await Task.Delay(100);
 
-            // 3. EdgeBar (Bottom Circle Bar)
-            var barCfg = originalConfig.DeepClone();
-            barCfg.Display.MonitorMode = MonitorMode.CursorMonitor;
-            barCfg.Display.DisableAllAnimations = true;
-            barCfg.Layout = BuiltInPresets.LayoutPresets[3].Layout.Clone();
-            barCfg.Theme = BuiltInPresets.ThemePresets[0].Theme.Clone();
-            _overlayManager.ApplyConfig(barCfg);
-            _overlayManager.Show();
-            await Task.Delay(220);
-            var barWin = Windows.OfType<OverlayWindow>().FirstOrDefault(w => w.IsVisible);
-            if (barWin is not null)
+            // 3. SearchWindow (Apps mode + File prefix mode)
+            if (_searchManager is not null)
             {
-                barWin.Canvas.HoveredSlotIndex = 1;
-                barWin.Canvas.RefreshVisuals();
-                await Task.Delay(60);
-                CaptureOverlayWindow(barWin, Path.Combine(outputDir, "overlay-edge-bar.png"));
-            }
-            _overlayManager.Hide();
-            await Task.Delay(100);
+                var searchCfg = originalConfig.DeepClone();
+                searchCfg.Display.DisableAllAnimations = true;
+                searchCfg.Theme = BuiltInPresets.ThemePresets[0].Theme.Clone();
+                _searchManager.ApplyConfig(searchCfg);
+                _localizationService?.SetLanguage("en");
+                _searchManager.Show();
+                await Task.Delay(180);
 
-            // 4. Redesigned 3-Column Studio — all 5 sections in EN and live-switched RU
+                var searchWin = Windows.OfType<SearchWindow>().FirstOrDefault(w => w.IsVisible);
+                if (searchWin is not null && searchWin.DataContext is SearchViewModel svm)
+                {
+                    svm.Query = "e";
+                    await Task.Delay(320);
+                    CaptureWpfWindowWithBackdrop(searchWin, Path.Combine(outputDir, "search-apps.png"));
+
+                    svm.Query = "/cyber";
+                    await Task.Delay(400);
+                    CaptureWpfWindowWithBackdrop(searchWin, Path.Combine(outputDir, "search-files.png"));
+                }
+
+                _searchManager.Hide();
+                await Task.Delay(80);
+            }
+
+            // 4. Redesigned v1.1 Studio — all 5 sections in EN and live-switched RU
             var previewConfig = originalConfig.DeepClone();
             previewConfig.Display.DisableAllAnimations = true;
+            previewConfig.Layout.Mode = LayoutMode.AdaptivePolygon;
+            previewConfig.Layout.CornerRadiusDip = 8;
+            previewConfig.Layout.ItemGapDip = 8;
             if (previewConfig.Activation.CustomHotkeys.Count == 0)
             {
                 previewConfig.Activation.CustomHotkeys.Add("Alt+Q");
+            }
+
+            if (previewConfig.Search.Hotkeys.Count == 0)
+            {
+                previewConfig.Search.Hotkeys.Add("Alt+S");
             }
 
             var vm = new SettingsViewModel(
@@ -747,7 +940,9 @@ public partial class App : Application
                 portabilityService: _portabilityService,
                 getHotkeyStatuses: () => [new HotkeyRegistrationResult("Alt+Q", true)],
                 windowPositioner: _windowPositioner,
-                logFilePath: _logger?.LogFilePath);
+                logFilePath: _logger?.LogFilePath,
+                getSearchHotkeyStatuses: () => [new HotkeyRegistrationResult("Alt+S", true)],
+                isEverythingAvailable: () => _searchEngine?.IsEverythingAvailable ?? false);
 
             var settingsWin = new SettingsWindow(vm);
             settingsWin.Show();
@@ -780,6 +975,84 @@ public partial class App : Application
         }
     }
 
+    private async Task CaptureWheelSampleAsync(
+        AppConfig baseConfig,
+        LayoutMode mode,
+        int sliceCount,
+        double cornerRadius,
+        int themePresetIndex,
+        string filePath)
+    {
+        if (_overlayManager is null)
+        {
+            return;
+        }
+
+        var cfg = baseConfig.DeepClone();
+        cfg.Display.MonitorMode = MonitorMode.CursorMonitor;
+        cfg.Display.Placement = OverlayPlacement.CenteredOnMonitor;
+        cfg.Display.DisableAllAnimations = true;
+        cfg.Layout.Mode = mode;
+        cfg.Layout.OuterRadiusDip = 204;
+        cfg.Layout.InnerRadiusDip = 54;
+        cfg.Layout.ItemGapDip = 8;
+        cfg.Layout.AngularGapDeg = 4.0;
+        cfg.Layout.CornerRadiusDip = cornerRadius;
+        cfg.Layout.StartAngleOffsetDeg = 0;
+        cfg.Theme = BuiltInPresets.ThemePresets[Math.Clamp(themePresetIndex, 0, BuiltInPresets.ThemePresets.Count - 1)].Theme.Clone();
+        cfg.RootMenu = BuildSampleMenuForCount(baseConfig.RootMenu, sliceCount);
+
+        _overlayManager.ApplyConfig(cfg);
+        _overlayManager.Show();
+        await Task.Delay(180);
+
+        var win = Windows.OfType<OverlayWindow>().FirstOrDefault(w => w.IsVisible);
+        if (win is not null)
+        {
+            win.Canvas.HoveredSlotIndex = 0;
+            win.Canvas.RefreshVisuals();
+            await Task.Delay(60);
+            CaptureOverlayWindow(win, filePath);
+        }
+
+        _overlayManager.Hide();
+        await Task.Delay(80);
+    }
+
+    private static MenuNode BuildSampleMenuForCount(MenuNode source, int count)
+    {
+        var icons = BuiltInVectorIcons.SlotIcons;
+        string[] sampleAccents = ["#00E5FF", "#C084FC", "#34D399", "#F59E0B", "#38BDF8", "#FB7185"];
+        var slices = new List<SliceItem>(count);
+
+        for (var i = 0; i < count; i++)
+        {
+            if (i < source.Slices.Count && source.Slices[i].ActionType != ActionType.Empty)
+            {
+                slices.Add(source.Slices[i].Clone());
+            }
+            else
+            {
+                var iconEntry = icons[i % icons.Count];
+                slices.Add(new SliceItem
+                {
+                    Id = $"sample-{i + 1}",
+                    Label = char.ToUpperInvariant(iconEntry.Key[0]) + iconEntry.Key[1..],
+                    ActionType = ActionType.Submenu,
+                    VectorIconKey = iconEntry.Key,
+                    AccentOverride = i % 3 == 0 ? sampleAccents[(i / 3) % sampleAccents.Length] : null,
+                    Children = []
+                });
+            }
+        }
+
+        return new MenuNode
+        {
+            Title = $"N={count}",
+            Slices = slices
+        };
+    }
+
     private void ObserveOverlayWindows()
     {
         foreach (var win in Windows.OfType<OverlayWindow>())
@@ -808,7 +1081,10 @@ public partial class App : Application
 
         _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
         {
-            if (!_cleanedUp && (_overlayManager is null || !_overlayManager.IsVisible) && _settingsWindow is null)
+            if (!_cleanedUp &&
+                (_overlayManager is null || !_overlayManager.IsVisible) &&
+                (_searchManager is null || !_searchManager.IsVisible) &&
+                _settingsWindow is null)
             {
                 TrimIdleWorkingSet();
             }
@@ -852,6 +1128,37 @@ public partial class App : Application
                 null,
                 new Rect(0, 0, widthDip, heightDip));
             dc.DrawImage(canvasRtb, new Rect(0, 0, widthDip, heightDip));
+        }
+
+        var finalRtb = new RenderTargetBitmap(widthPx, heightPx, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        finalRtb.Render(dv);
+
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(finalRtb));
+        using var fs = File.Create(filePath);
+        encoder.Save(fs);
+    }
+
+    private static void CaptureWpfWindowWithBackdrop(Window window, string filePath)
+    {
+        window.UpdateLayout();
+        var dpi = VisualTreeHelper.GetDpi(window);
+        var widthDip = Math.Max(1.0, window.ActualWidth);
+        var heightDip = Math.Max(1.0, window.ActualHeight);
+        var widthPx = Math.Max(1, (int)Math.Ceiling(widthDip * dpi.DpiScaleX));
+        var heightPx = Math.Max(1, (int)Math.Ceiling(heightDip * dpi.DpiScaleY));
+
+        var winRtb = new RenderTargetBitmap(widthPx, heightPx, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        winRtb.Render(window);
+
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(
+                new SolidColorBrush(Color.FromRgb(8, 13, 24)),
+                null,
+                new Rect(0, 0, widthDip, heightDip));
+            dc.DrawImage(winRtb, new Rect(0, 0, widthDip, heightDip));
         }
 
         var finalRtb = new RenderTargetBitmap(widthPx, heightPx, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
@@ -989,12 +1296,25 @@ public partial class App : Application
             try
             {
                 _overlayManager.ActionFailed -= OnOverlayActionFailed;
+                _overlayManager.SearchRequested -= OnOverlaySearchRequested;
                 _overlayManager.OpenSettingsRequested -= OnOverlayOpenSettingsRequested;
                 _overlayManager.Dispose();
             }
             catch { }
         }
 
+        if (_searchManager is not null)
+        {
+            try
+            {
+                _searchManager.PinToWheelRequested -= OnSearchPinToWheelRequested;
+                _searchManager.ActionFailed -= OnSearchActionFailed;
+                _searchManager.Dispose();
+            }
+            catch { }
+        }
+
+        try { _searchIconCache?.Clear(); } catch { }
         try { _trayIconController?.Dispose(); } catch { }
 
         if (_messageWindow is not null)
