@@ -14,13 +14,22 @@ public partial class TriggersSectionView : UserControl
 
     private SettingsViewModel? Vm => DataContext as SettingsViewModel;
 
-    private void OnRecorderRecordingChanged(object? sender, bool isRecording) => Vm?.SetHotkeyRecording(isRecording);
+    private void OnRecorderRecordingChanged(object? sender, bool isRecording) =>
+        Vm?.SetHotkeyRecording(Recorder.IsRecording || SearchRecorder.IsRecording);
 
     private void OnRecorderHotkeyRecorded(object? sender, string hotkeyText)
     {
         if (Vm is not null)
         {
             Vm.PendingHotkeyText = hotkeyText;
+        }
+    }
+
+    private void OnSearchRecorderHotkeyRecorded(object? sender, string hotkeyText)
+    {
+        if (Vm is not null)
+        {
+            Vm.PendingSearchHotkeyText = hotkeyText;
         }
     }
 
@@ -34,6 +43,16 @@ public partial class TriggersSectionView : UserControl
         }
     }
 
+    private void OnAddSearchHotkeyClick(object sender, RoutedEventArgs e) => Vm?.AddPendingSearchHotkey();
+
+    private void OnRemoveSearchHotkeyClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string hotkey })
+        {
+            Vm?.RemoveSearchHotkey(hotkey);
+        }
+    }
+
     private void OnRefreshMonitorsClick(object sender, RoutedEventArgs e) => Vm?.RefreshMonitors();
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -42,6 +61,11 @@ public partial class TriggersSectionView : UserControl
         if (Recorder.IsRecording)
         {
             Recorder.CancelRecording();
+        }
+
+        if (SearchRecorder.IsRecording)
+        {
+            SearchRecorder.CancelRecording();
         }
     }
 }

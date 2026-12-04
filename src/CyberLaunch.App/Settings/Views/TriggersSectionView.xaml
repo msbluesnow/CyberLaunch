@@ -200,8 +200,7 @@
                     </Grid>
                 </StackPanel>
 
-                <StackPanel Style="{StaticResource StudioFieldBlockStyle}"
-                            Visibility="{Binding ShowWheelPlacement, Converter={StaticResource BoolToVis}}">
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}">
                     <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.triggers.placement}" />
                     <ComboBox ItemsSource="{Binding PlacementOptions}"
                               DisplayMemberPath="DisplayName"
@@ -212,6 +211,225 @@
                 <CheckBox Style="{StaticResource CyberToggleSwitchStyle}" IsChecked="{Binding WarpCursorToCenter}">
                     <TextBlock Text="{loc:Tr studio.triggers.warpCursor}" TextWrapping="Wrap" />
                 </CheckBox>
+            </StackPanel>
+        </Border>
+
+        <!-- Quick Search -->
+        <Border Style="{StaticResource StudioCardStyle}">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                    <Path Data="{StaticResource SearchIcon}"
+                          Width="14"
+                          Height="14"
+                          Stretch="Uniform"
+                          Stroke="{StaticResource AccentCyanTextBrush}"
+                          StrokeThickness="1.7"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          VerticalAlignment="Center"
+                          Margin="0,0,8,0" />
+                    <TextBlock Style="{StaticResource StudioSectionTitleStyle}"
+                               Margin="0"
+                               VerticalAlignment="Center"
+                               Text="{loc:Tr studio.triggers.searchTitle}" />
+                </StackPanel>
+
+                <CheckBox Style="{StaticResource CyberToggleSwitchStyle}" IsChecked="{Binding SearchEnabled}">
+                    <TextBlock Text="{loc:Tr studio.triggers.searchEnabled}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                </CheckBox>
+
+                <Border Style="{StaticResource StudioDividerStyle}" Margin="0,16,0,14" />
+
+                <TextBlock Text="{loc:Tr studio.triggers.searchHotkeysTitle}"
+                           Foreground="#F1F5F9"
+                           FontSize="12.5"
+                           FontWeight="SemiBold" />
+                <TextBlock Style="{StaticResource StudioHintTextStyle}"
+                           Margin="0,4,0,10"
+                           Text="{loc:Tr studio.triggers.searchHotkeysHint}" />
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <controls:HotkeyRecorderBox x:Name="SearchRecorder"
+                                                Grid.Column="0"
+                                                HotkeyText="{Binding PendingSearchHotkeyText, Mode=TwoWay}"
+                                                RecordingChanged="OnRecorderRecordingChanged"
+                                                HotkeyRecorded="OnSearchRecorderHotkeyRecorded" />
+                    <Button Grid.Column="1"
+                            Style="{StaticResource PrimaryCyanButtonStyle}"
+                            Content="{loc:Tr studio.triggers.addHotkey}"
+                            Padding="16,7"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Top"
+                            MinHeight="36"
+                            IsEnabled="{Binding CanAddPendingSearchHotkey}"
+                            Click="OnAddSearchHotkeyClick" />
+                </Grid>
+
+                <TextBlock Text="{Binding SearchHotkeyFeedbackText}"
+                           Foreground="#FBBF24"
+                           FontSize="11.5"
+                           TextWrapping="Wrap"
+                           Margin="2,6,0,0"
+                           Visibility="{Binding HasSearchHotkeyFeedback, Converter={StaticResource BoolToVis}}" />
+
+                <!-- Active search hotkeys -->
+                <ItemsControl ItemsSource="{Binding SearchHotkeys}"
+                              Margin="0,12,0,0"
+                              Visibility="{Binding HasSearchHotkeys, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="#0B111C"
+                                    BorderBrush="#223047"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="10,6"
+                                    Margin="0,0,0,6">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0"
+                                            Style="{StaticResource BadgePillStyle}"
+                                            HorizontalAlignment="Left"
+                                            CornerRadius="6"
+                                            Padding="9,3">
+                                        <TextBlock Text="{Binding HotkeyText}"
+                                                   FontSize="12"
+                                                   FontFamily="Cascadia Mono, Consolas, Segoe UI"
+                                                   Foreground="#F1F5F9" />
+                                    </Border>
+
+                                    <Border Grid.Column="1"
+                                            Style="{StaticResource SuccessBadgeStyle}"
+                                            Margin="8,0,6,0"
+                                            ToolTip="{Binding StatusTooltip}"
+                                            Visibility="{Binding IsRegistered, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding StatusText}" />
+                                    </Border>
+                                    <Border Grid.Column="1"
+                                            Style="{StaticResource WarningBadgeStyle}"
+                                            Margin="8,0,6,0"
+                                            ToolTip="{Binding StatusTooltip}"
+                                            Visibility="{Binding IsConflict, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock>
+                                            <Run Text="⚠ " />
+                                            <Run Text="{Binding StatusText, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </Border>
+
+                                    <Button Grid.Column="2"
+                                            Style="{StaticResource GhostIconButtonStyle}"
+                                            Content="×"
+                                            FontSize="15"
+                                            Padding="8,0"
+                                            ToolTip="{loc:Tr common.remove}"
+                                            Tag="{Binding HotkeyText}"
+                                            Click="OnRemoveSearchHotkeyClick" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Border Background="#0B111C"
+                        BorderBrush="#223047"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12,10"
+                        Margin="0,12,0,0"
+                        Visibility="{Binding HasSearchHotkeys, Converter={StaticResource InverseBoolToVis}}">
+                    <TextBlock Text="{loc:Tr studio.triggers.noSearchHotkeys}"
+                               Foreground="#64748B"
+                               FontSize="11.5"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center" />
+                </Border>
+
+                <Border Style="{StaticResource StudioDividerStyle}" Margin="0,16,0,14" />
+
+                <!-- File search prefix -->
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}">
+                    <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.triggers.filePrefix}" />
+                    <Border Background="#0B111C" BorderBrush="#223047" BorderThickness="1" CornerRadius="9">
+                        <UniformGrid Columns="2">
+                            <RadioButton Style="{StaticResource SegmentedRadioStyle}"
+                                         GroupName="SearchFilePrefix"
+                                         IsChecked="{Binding IsFilePrefixSlash}">
+                                <TextBlock Text="{loc:Tr studio.triggers.prefixSlash}" TextTrimming="CharacterEllipsis" />
+                            </RadioButton>
+                            <RadioButton Style="{StaticResource SegmentedRadioStyle}"
+                                         GroupName="SearchFilePrefix"
+                                         IsChecked="{Binding IsFilePrefixSpace}">
+                                <TextBlock Text="{loc:Tr studio.triggers.prefixSpace}" TextTrimming="CharacterEllipsis" />
+                            </RadioButton>
+                        </UniformGrid>
+                    </Border>
+                </StackPanel>
+
+                <!-- Everything IPC + live status pill -->
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}">
+                    <CheckBox Style="{StaticResource CyberToggleSwitchStyle}" IsChecked="{Binding UseEverythingIpc}">
+                        <TextBlock Text="{loc:Tr studio.triggers.useEverything}" TextWrapping="Wrap" />
+                    </CheckBox>
+
+                    <Border Style="{StaticResource SuccessBadgeStyle}"
+                            HorizontalAlignment="Left"
+                            CornerRadius="12"
+                            Padding="10,4"
+                            Margin="0,8,0,0"
+                            Visibility="{Binding IsEverythingAvailable, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="6" Height="6" Fill="#34D399" VerticalAlignment="Center" Margin="0,0,7,0" />
+                            <TextBlock Text="{Binding EverythingStatusText}" FontSize="11" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="#0B111C"
+                            BorderBrush="#223047"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="10,4"
+                            Margin="0,8,0,0"
+                            HorizontalAlignment="Left"
+                            Visibility="{Binding IsEverythingAvailable, Converter={StaticResource InverseBoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="6" Height="6" Fill="#64748B" VerticalAlignment="Center" Margin="0,0,7,0" />
+                            <TextBlock Text="{Binding EverythingStatusText}"
+                                       Foreground="#94A3B8"
+                                       FontSize="11"
+                                       FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Windows Search fallback -->
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}">
+                    <CheckBox Style="{StaticResource CyberToggleSwitchStyle}" IsChecked="{Binding UseWindowsSearchFallback}">
+                        <TextBlock Text="{loc:Tr studio.triggers.useWindowsFallback}" TextWrapping="Wrap" />
+                    </CheckBox>
+                </StackPanel>
+
+                <!-- Max results -->
+                <StackPanel>
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource StudioValueReadoutStyle}" Text="{Binding SearchMaxResults}" />
+                        <TextBlock Style="{StaticResource StudioFieldLabelStyle}" Text="{loc:Tr studio.triggers.maxResults}" />
+                    </DockPanel>
+                    <Slider Minimum="4"
+                            Maximum="15"
+                            SmallChange="1"
+                            LargeChange="2"
+                            TickFrequency="1"
+                            IsSnapToTickEnabled="True"
+                            Value="{Binding SearchMaxResults}" />
+                </StackPanel>
             </StackPanel>
         </Border>
     </StackPanel>

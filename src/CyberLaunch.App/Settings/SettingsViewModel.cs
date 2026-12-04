@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CyberLaunch.App.Localization;
+using CyberLaunch.App.Overlay.Controls;
 using CyberLaunch.App.Settings.Controls;
 using CyberLaunch.Core.Config;
 using CyberLaunch.Core.Geometry;
@@ -20,7 +21,9 @@ namespace CyberLaunch.App.Settings;
 
 public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
 {
-    public const int MinSlicesPerMenu = 4;
+    public const int MinSlicesPerMenu = 3;
+    public const int MinSearchResults = 4;
+    public const int MaxSearchResults = 15;
     public const int MaxSlicesPerMenu = 12;
 
     private static readonly string[] SectionTitleKeys =
@@ -54,6 +57,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     private readonly ISliceTargetValidator? _sliceValidator;
     private readonly IConfigPortabilityService? _portabilityService;
     private readonly Func<IReadOnlyList<HotkeyRegistrationResult>>? _getHotkeyStatuses;
+    private readonly Func<IReadOnlyList<HotkeyRegistrationResult>>? _getSearchHotkeyStatuses;
+    private readonly Func<bool>? _isEverythingAvailable;
     private readonly Action<bool>? _setHotkeyRecordingPaused;
     private readonly IWindowPositioner? _windowPositioner;
     private readonly string? _logFilePath;
@@ -77,6 +82,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     private string _taskbarSearchQuery = string.Empty;
     private string _pendingHotkeyText = string.Empty;
     private string _hotkeyFeedbackText = string.Empty;
+    private string _pendingSearchHotkeyText = string.Empty;
+    private string _searchHotkeyFeedbackText = string.Empty;
+    private string _selectedSlotAccentText = string.Empty;
+    private bool _isEverythingRunning;
     private bool _isRecordingHotkey;
     private bool _disposed;
 
@@ -96,7 +105,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         Func<IReadOnlyList<HotkeyRegistrationResult>>? getHotkeyStatuses = null,
         Action<bool>? setHotkeyRecordingPaused = null,
         IWindowPositioner? windowPositioner = null,
-        string? logFilePath = null)
+        string? logFilePath = null,
+        Func<IReadOnlyList<HotkeyRegistrationResult>>? getSearchHotkeyStatuses = null,
+        Func<bool>? isEverythingAvailable = null)
     {
         _config = ConfigValidator.Normalize(config ?? throw new ArgumentNullException(nameof(config)));
         _layoutEngine = layoutEngine ?? throw new ArgumentNullException(nameof(layoutEngine));
@@ -114,21 +125,23 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         _setHotkeyRecordingPaused = setHotkeyRecordingPaused;
         _windowPositioner = windowPositioner;
         _logFilePath = logFilePath;
+        _getSearchHotkeyStatuses = getSearchHotkeyStatuses;
+        _isEverythingAvailable = isEverythingAvailable;
         _statusMessage = T("studio.ready");
 
         ActionTypeOptions = CreateOptions(
             ActionType.LaunchApp, ActionType.OpenFolder, ActionType.OpenUrl, ActionType.Submenu,
             ActionType.SystemCommand, ActionType.SendShortcut, ActionType.Empty);
         SystemCommandOptions = CreateOptions(Enum.GetValues<SystemCommandKind>());
-        LayoutModeOptions = CreateOptions(Enum.GetValues<LayoutMode>());
-        ItemShapeOptions = CreateOptions(Enum.GetValues<ItemShape>());
-        EdgeSideOptions = CreateOptions(Enum.GetValues<EdgeSide>());
-        EdgeAlignmentOptions = CreateOptions(Enum.GetValues<EdgeAlignment>());
+        LayoutModeOptions = CreateOptions(LayoutMode.CircularWheel, LayoutMode.AdaptivePolygon);
         LabelModeOptions = CreateOptions(Enum.GetValues<LabelMode>());
         MouseSideButtonOptions = CreateOptions(Enum.GetValues<MouseSideButton>());
         SelectionModeOptions = CreateOptions(Enum.GetValues<SelectionMode>());
         MonitorModeOptions = CreateOptions(Enum.GetValues<MonitorMode>());
         PlacementOptions = CreateOptions(Enum.GetValues<OverlayPlacement>());
+        VectorIconOptions = BuiltInVectorIcons.SlotIcons
+            .Select(e => new VectorIconOptionViewModel(e.Key, e.LocalizationKey, e.Geometry, T(e.LocalizationKey)))
+            .ToList();
 
         LocalizationManager.Instance.LanguageChanged += OnLanguageChanged;
         if (_localization is not null && !ReferenceEquals(_localization, LocalizationManager.Instance.Service))
@@ -141,7 +154,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         RefreshAllCollections();
         RebuildLanguageOptions();
         RefreshHotkeyStatuses();
+        RefreshEverythingAvailability();
         RecomputeGeometry(notifyCanvas: false);
+        SyncSelectedSlotAccentText();
+        SyncVectorIconSelection();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -166,6 +182,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<MonitorOption> AvailableMonitors { get; } = [];
     public ObservableCollection<TaskbarAppCandidateViewModel> FilteredTaskbarApps { get; } = [];
     public ObservableCollection<CustomHotkeyItemViewModel> CustomHotkeys { get; } = [];
+    public ObservableCollection<CustomHotkeyItemViewModel> SearchHotkeys { get; } = [];
     public ObservableCollection<LanguageOption> LanguageOptions { get; } = [];
 
     // --- Localization helpers ---
@@ -204,14 +221,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         foreach (var option in ActionTypeOptions) option.Refresh(T);
         foreach (var option in SystemCommandOptions) option.Refresh(T);
         foreach (var option in LayoutModeOptions) option.Refresh(T);
-        foreach (var option in ItemShapeOptions) option.Refresh(T);
-        foreach (var option in EdgeSideOptions) option.Refresh(T);
-        foreach (var option in EdgeAlignmentOptions) option.Refresh(T);
         foreach (var option in LabelModeOptions) option.Refresh(T);
         foreach (var option in MouseSideButtonOptions) option.Refresh(T);
         foreach (var option in SelectionModeOptions) option.Refresh(T);
         foreach (var option in MonitorModeOptions) option.Refresh(T);
         foreach (var option in PlacementOptions) option.Refresh(T);
+        foreach (var option in VectorIconOptions) option.Refresh(T);
 
         for (var i = 0; i < Slices.Count; i++)
         {
@@ -227,6 +242,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         RefreshMonitors();
         RefreshHotkeyStatuses();
         HotkeyFeedbackText = string.Empty;
+        SearchHotkeyFeedbackText = string.Empty;
         StatusMessage = T("studio.ready");
 
         OnPropertyChanged(nameof(ActiveSectionTitle));
@@ -237,6 +253,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(TaskbarEmptyMessage));
         OnPropertyChanged(nameof(SelectedSlotLabel));
         OnPropertyChanged(nameof(SelectedLanguageCode));
+        OnPropertyChanged(nameof(ActivePatternName));
+        OnPropertyChanged(nameof(ActivePatternText));
+        OnPropertyChanged(nameof(EverythingStatusText));
     }
 
     // --- Enum option lists (live-localized) ---
@@ -244,9 +263,6 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     public IReadOnlyList<EnumOption<ActionType>> ActionTypeOptions { get; }
     public IReadOnlyList<EnumOption<SystemCommandKind>> SystemCommandOptions { get; }
     public IReadOnlyList<EnumOption<LayoutMode>> LayoutModeOptions { get; }
-    public IReadOnlyList<EnumOption<ItemShape>> ItemShapeOptions { get; }
-    public IReadOnlyList<EnumOption<EdgeSide>> EdgeSideOptions { get; }
-    public IReadOnlyList<EnumOption<EdgeAlignment>> EdgeAlignmentOptions { get; }
     public IReadOnlyList<EnumOption<LabelMode>> LabelModeOptions { get; }
     public IReadOnlyList<EnumOption<MouseSideButton>> MouseSideButtonOptions { get; }
     public IReadOnlyList<EnumOption<SelectionMode>> SelectionModeOptions { get; }
@@ -273,6 +289,22 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         "#F43F5E",
         "#E2E8F0"
     ];
+
+    /// <summary>Quick neon swatches for per-slice accent overrides.</summary>
+    public IReadOnlyList<string> SliceAccentSwatches { get; } =
+    [
+        "#00E5FF",
+        "#60A5FA",
+        "#C084FC",
+        "#F472B6",
+        "#F43F5E",
+        "#FFB020",
+        "#A3E635",
+        "#10B981"
+    ];
+
+    /// <summary>The 12 curated built-in vector icons (live-localized tooltips).</summary>
+    public IReadOnlyList<VectorIconOptionViewModel> VectorIconOptions { get; }
 
     public IReadOnlyList<string> BackgroundSwatches { get; } =
     [
@@ -308,11 +340,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             var version = typeof(SettingsViewModel).Assembly.GetName().Version;
-            return version is null ? "1.0.0" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
+            return version is null ? "1.1.0" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
         }
     }
 
-    public string VersionBadgeText => $"v{AppVersion}";
+    public string AppVersionText => $"v{AppVersion}";
+    public string VersionBadgeText => AppVersionText;
     public string AboutVersionText => $"Cyber Launch v{AppVersion}";
 
     public int ActiveTabIndex
@@ -327,6 +360,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(ActiveSectionTitle));
                 OnPropertyChanged(nameof(ActiveSectionSubtitle));
+                if (normalized == 3)
+                {
+                    // On-demand probe only (never polled) to keep idle CPU at zero.
+                    RefreshEverythingAvailability();
+                }
             }
         }
     }
@@ -657,16 +695,155 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    // --- Layout section ---
+    // --- Selected slice appearance (accent + built-in vector icon) ---
 
+    public string? SelectedSlotAccentOverride
+    {
+        get => SelectedSlot?.AccentOverride;
+        set
+        {
+            if (SelectedSlot is null)
+            {
+                return;
+            }
+
+            var candidate = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            if (candidate is not null && !IsValidColor(candidate))
+            {
+                return;
+            }
+
+            if (string.Equals(SelectedSlot.AccentOverride, candidate, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            SelectedSlot.AccentOverride = candidate;
+            RefreshSlotRow(_selectedSlotIndex);
+            SyncSelectedSlotAccentText();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasSelectedSlotAccent));
+            OnPropertyChanged(nameof(SelectedSlotAccentPreview));
+            CommitConfigEdit(recomputeLayout: false);
+        }
+    }
+
+    public bool HasSelectedSlotAccent => !string.IsNullOrWhiteSpace(SelectedSlot?.AccentOverride);
+
+    /// <summary>Accent shown in the inspector chip: the slice override or the theme accent.</summary>
+    public string SelectedSlotAccentPreview =>
+        string.IsNullOrWhiteSpace(SelectedSlot?.AccentOverride) ? _config.Theme.AccentColor : SelectedSlot!.AccentOverride!;
+
+    /// <summary>
+    /// Raw HEX text box value. Partial input is kept as typed; only valid colors (or empty = theme default) are applied.
+    /// </summary>
+    public string SelectedSlotAccentText
+    {
+        get => _selectedSlotAccentText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(_selectedSlotAccentText, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _selectedSlotAccentText = next;
+            OnPropertyChanged();
+
+            var trimmed = next.Trim();
+            if (trimmed.Length == 0)
+            {
+                ClearSelectedSlotAccent();
+            }
+            else if (IsValidColor(trimmed))
+            {
+                SelectedSlotAccentOverride = trimmed;
+            }
+        }
+    }
+
+    public void ApplySelectedSlotAccent(string? color) => SelectedSlotAccentOverride = color;
+
+    public void ClearSelectedSlotAccent() => SelectedSlotAccentOverride = null;
+
+    private void SyncSelectedSlotAccentText()
+    {
+        var text = SelectedSlot?.AccentOverride ?? string.Empty;
+        if (!string.Equals(_selectedSlotAccentText, text, StringComparison.Ordinal))
+        {
+            _selectedSlotAccentText = text;
+            OnPropertyChanged(nameof(SelectedSlotAccentText));
+        }
+    }
+
+    public string? SelectedSlotVectorIconKey
+    {
+        get => SelectedSlot?.VectorIconKey;
+        set
+        {
+            if (SelectedSlot is null)
+            {
+                return;
+            }
+
+            var candidate = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            if (candidate is not null && !BuiltInVectorIcons.TryGetByKey(candidate, out _))
+            {
+                return;
+            }
+
+            if (string.Equals(SelectedSlot.VectorIconKey, candidate, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            SelectedSlot.VectorIconKey = candidate;
+            RefreshSlotRow(_selectedSlotIndex);
+            SyncVectorIconSelection();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsVectorIconAuto));
+            OnPropertyChanged(nameof(SelectedSlotVectorGeometry));
+            OnPropertyChanged(nameof(HasSelectedSlotVectorIcon));
+            OnPropertyChanged(nameof(SelectedSlotIcon));
+            CommitConfigEdit(recomputeLayout: false);
+        }
+    }
+
+    public bool IsVectorIconAuto => string.IsNullOrWhiteSpace(SelectedSlot?.VectorIconKey);
+
+    public bool HasSelectedSlotVectorIcon =>
+        SelectedSlot is not null && BuiltInVectorIcons.TryGetByKey(SelectedSlot.VectorIconKey, out _);
+
+    public bool ShowSelectedSlotImage => !HasSelectedSlotVectorIcon && SelectedSlotIcon is not null;
+
+    public bool ShowSelectedSlotPlaceholder => !HasSelectedSlotVectorIcon && SelectedSlotIcon is null;
+
+    public System.Windows.Media.Geometry? SelectedSlotVectorGeometry =>
+        SelectedSlot is not null && BuiltInVectorIcons.TryGetByKey(SelectedSlot.VectorIconKey, out var geometry) ? geometry : null;
+
+    private void SyncVectorIconSelection()
+    {
+        var key = SelectedSlot?.VectorIconKey;
+        foreach (var option in VectorIconOptions)
+        {
+            option.IsSelected = !string.IsNullOrWhiteSpace(key) &&
+                                string.Equals(option.Key, key.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    // --- Layout section (v1.1: CircularWheel + AdaptivePolygon) ---
+
+    /// <summary>Effective v1.1 mode; legacy RadialWheel/EdgeArc/EdgeBar values display as CircularWheel.</summary>
     public LayoutMode LayoutMode
     {
-        get => _config.Layout.Mode;
+        get => _config.Layout.Mode == LayoutMode.AdaptivePolygon ? LayoutMode.AdaptivePolygon : LayoutMode.CircularWheel;
         set
         {
-            if (_config.Layout.Mode != value)
+            var next = value == LayoutMode.AdaptivePolygon ? LayoutMode.AdaptivePolygon : LayoutMode.CircularWheel;
+            if (_config.Layout.Mode != next)
             {
-                _config.Layout.Mode = value;
+                _config.Layout.Mode = next;
                 OnPropertyChanged();
                 NotifyContextualLayoutFlags();
                 CommitConfigEdit(recomputeLayout: true);
@@ -674,40 +851,75 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public ItemShape ItemShape
+    public bool IsCircularWheelMode
     {
-        get => _config.Layout.ItemShape;
+        get => LayoutMode == LayoutMode.CircularWheel;
         set
         {
-            if (_config.Layout.ItemShape != value)
+            if (value)
             {
-                _config.Layout.ItemShape = value;
-                OnPropertyChanged();
-                NotifyContextualLayoutFlags();
-                CommitConfigEdit(recomputeLayout: true);
+                LayoutMode = LayoutMode.CircularWheel;
             }
         }
     }
 
-    public bool IsEdgeLayout => _config.Layout.Mode != LayoutMode.RadialWheel;
-    public bool IsEdgeArc => _config.Layout.Mode == LayoutMode.EdgeArc;
-    public bool IsRadialOrArc => _config.Layout.Mode != LayoutMode.EdgeBar;
-    public bool IsSectorShape => _config.Layout.ItemShape == ItemShape.Sector;
-    public bool IsRoundedSquareShape => ShowCornerRadius;
+    public bool IsAdaptivePolygonMode
+    {
+        get => LayoutMode == LayoutMode.AdaptivePolygon;
+        set
+        {
+            if (value)
+            {
+                LayoutMode = LayoutMode.AdaptivePolygon;
+            }
+        }
+    }
 
-    public bool ShowWheelRadius => _config.Layout.Mode is LayoutMode.RadialWheel or LayoutMode.EdgeArc;
-    public bool ShowNodeSize => !(_config.Layout.Mode == LayoutMode.RadialWheel && _config.Layout.ItemShape == ItemShape.Sector);
-    public bool ShowAngularGap => _config.Layout.ItemShape == ItemShape.Sector && _config.Layout.Mode != LayoutMode.EdgeBar;
-    public bool ShowItemGap => _config.Layout.ItemShape != ItemShape.Sector || _config.Layout.Mode == LayoutMode.EdgeBar;
-    public bool ShowCornerRadius =>
-        _config.Layout.ItemShape == ItemShape.RoundedSquare ||
-        (_config.Layout.Mode == LayoutMode.EdgeBar && _config.Layout.ItemShape == ItemShape.Sector);
-    public bool ShowEdgeAnchor => _config.Layout.Mode is LayoutMode.EdgeArc or LayoutMode.EdgeBar;
-    public bool ShowArcSweep => _config.Layout.Mode == LayoutMode.EdgeArc;
-    public bool ShowStartAngle => _config.Layout.Mode == LayoutMode.RadialWheel;
-    public bool ShowEdgeOffset => ShowEdgeAnchor;
-    public bool ShowWheelPlacement => _config.Layout.Mode == LayoutMode.RadialWheel;
-    public bool ShowEdgeBarSectorNote => _config.Layout.Mode == LayoutMode.EdgeBar && _config.Layout.ItemShape == ItemShape.Sector;
+    public bool ShowAngularGap => IsCircularWheelMode;
+    public bool ShowItemGap => IsAdaptivePolygonMode;
+
+    /// <summary>Geometric pattern for the current menu level (engine result with a deterministic fallback).</summary>
+    public PolygonPatternKind ActivePatternKind
+    {
+        get
+        {
+            if (!IsAdaptivePolygonMode)
+            {
+                return PolygonPatternKind.Circular;
+            }
+
+            var fromEngine = _geometry?.PatternKind ?? PolygonPatternKind.Circular;
+            return fromEngine != PolygonPatternKind.Circular
+                ? fromEngine
+                : ResolvePolygonPattern(_menuSession.CurrentSlices.Count);
+        }
+    }
+
+    public static PolygonPatternKind ResolvePolygonPattern(int sliceCount) => sliceCount switch
+    {
+        3 => PolygonPatternKind.TriangleShields,
+        4 => PolygonPatternKind.SquareGrid2x2,
+        5 => PolygonPatternKind.PentagonShields,
+        6 => PolygonPatternKind.HexHoneycomb,
+        8 => PolygonPatternKind.SquareGrid3x3,
+        10 => PolygonPatternKind.RectGrid4x3,
+        12 => PolygonPatternKind.SquareGrid4x4,
+        _ => PolygonPatternKind.RegularPolygonTrapezoids
+    };
+
+    public string ActivePatternName
+    {
+        get
+        {
+            var kind = ActivePatternKind;
+            var key = $"studio.layout.pattern.{kind}";
+            return kind == PolygonPatternKind.RegularPolygonTrapezoids
+                ? F(key, _menuSession.CurrentSlices.Count)
+                : T(key);
+        }
+    }
+
+    public string ActivePatternText => F("studio.layout.activePatternLabel", _menuSession.CurrentSlices.Count, ActivePatternName);
 
     public double OuterRadiusDip
     {
@@ -740,27 +952,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public double NodeSizeDip
-    {
-        get => _config.Layout.NodeSizeDip;
-        set
-        {
-            var clamped = Math.Clamp(Math.Round(value, 1), 40, 104);
-            if (Math.Abs(_config.Layout.NodeSizeDip - clamped) > 0.01)
-            {
-                _config.Layout.NodeSizeDip = clamped;
-                CommitConfigEdit(recomputeLayout: true);
-                OnPropertyChanged();
-            }
-        }
-    }
-
     public double ItemGapDip
     {
         get => _config.Layout.ItemGapDip;
         set
         {
-            var clamped = Math.Clamp(Math.Round(value, 1), 0, 32);
+            var clamped = Math.Clamp(Math.Round(value, 1), 0, 24);
             if (Math.Abs(_config.Layout.ItemGapDip - clamped) > 0.01)
             {
                 _config.Layout.ItemGapDip = clamped;
@@ -790,7 +987,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         get => _config.Layout.CornerRadiusDip;
         set
         {
-            var clamped = Math.Clamp(Math.Round(value, 1), 0, 32);
+            var clamped = Math.Clamp(Math.Round(value, 1), 0, 24);
             if (Math.Abs(_config.Layout.CornerRadiusDip - clamped) > 0.01)
             {
                 _config.Layout.CornerRadiusDip = clamped;
@@ -806,6 +1003,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         set
         {
             var clamped = Math.Clamp(Math.Round(value, 1), -180, 180);
+            if (Math.Abs(clamped) < 0.001)
+            {
+                clamped = 0;
+            }
             if (Math.Abs(_config.Layout.StartAngleOffsetDeg - clamped) > 0.01)
             {
                 _config.Layout.StartAngleOffsetDeg = clamped;
@@ -815,63 +1016,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public EdgeSide EdgeSide
-    {
-        get => _config.Layout.EdgeSide;
-        set
-        {
-            if (_config.Layout.EdgeSide != value)
-            {
-                _config.Layout.EdgeSide = value;
-                CommitConfigEdit(recomputeLayout: true);
-                OnPropertyChanged();
-            }
-        }
-    }
-
-    public EdgeAlignment EdgeAlignment
-    {
-        get => _config.Layout.EdgeAlignment;
-        set
-        {
-            if (_config.Layout.EdgeAlignment != value)
-            {
-                _config.Layout.EdgeAlignment = value;
-                CommitConfigEdit(recomputeLayout: true);
-                OnPropertyChanged();
-            }
-        }
-    }
-
-    public double EdgeOffsetDip
-    {
-        get => _config.Layout.EdgeOffsetDip;
-        set
-        {
-            var clamped = Math.Clamp(Math.Round(value, 1), 0, 48);
-            if (Math.Abs(_config.Layout.EdgeOffsetDip - clamped) > 0.01)
-            {
-                _config.Layout.EdgeOffsetDip = clamped;
-                CommitConfigEdit(recomputeLayout: true);
-                OnPropertyChanged();
-            }
-        }
-    }
-
-    public double ArcSweepDeg
-    {
-        get => _config.Layout.ArcSweepDeg;
-        set
-        {
-            var clamped = Math.Clamp(Math.Round(value, 1), 90, 200);
-            if (Math.Abs(_config.Layout.ArcSweepDeg - clamped) > 0.01)
-            {
-                _config.Layout.ArcSweepDeg = clamped;
-                CommitConfigEdit(recomputeLayout: true);
-                OnPropertyChanged();
-            }
-        }
-    }
+    public void SnapRotation(double degrees) => StartAngleOffsetDeg = degrees;
 
     public LayoutPreset? SelectedLayoutPreset
     {
@@ -944,7 +1089,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     public string AccentColor
     {
         get => _config.Theme.AccentColor;
-        set => SetThemeColor(value, () => _config.Theme.AccentColor, v => _config.Theme.AccentColor = v);
+        set
+        {
+            SetThemeColor(value, () => _config.Theme.AccentColor, v => _config.Theme.AccentColor = v);
+            OnPropertyChanged(nameof(SelectedSlotAccentPreview));
+        }
     }
 
     public string BackgroundColor
@@ -1102,6 +1251,20 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    public bool ShowDigitBadges
+    {
+        get => _config.Theme.ShowDigitBadges;
+        set
+        {
+            if (_config.Theme.ShowDigitBadges != value)
+            {
+                _config.Theme.ShowDigitBadges = value;
+                OnPropertyChanged();
+                CommitConfigEdit(recomputeLayout: false);
+            }
+        }
+    }
+
     // --- Triggers section ---
 
     public bool InterceptWinKey
@@ -1195,7 +1358,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var list = _config.Activation.CustomHotkeys ??= [];
-        if (list.Any(h => string.Equals(NormalizeHotkeyText(h) ?? h, canonical, StringComparison.OrdinalIgnoreCase)))
+        if (ContainsHotkey(list, canonical) || ContainsHotkey(SearchConfig.Hotkeys, canonical))
         {
             HotkeyFeedbackText = T("studio.triggers.hotkeyDuplicate");
             return false;
@@ -1250,36 +1413,58 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
                 continue;
             }
 
-            var canonical = NormalizeHotkeyText(hotkey) ?? hotkey;
-            var status = statuses.FirstOrDefault(s =>
-                string.Equals(s.HotkeyText, hotkey, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(NormalizeHotkeyText(s.HotkeyText) ?? s.HotkeyText, canonical, StringComparison.OrdinalIgnoreCase));
-
-            var isRegistered = status?.IsRegistered ?? true;
-            var statusText = isRegistered ? T("common.active") : T("common.conflict");
-            string tooltip;
-            if (isRegistered)
-            {
-                tooltip = T("common.active");
-            }
-            else if (!string.IsNullOrWhiteSpace(status?.ErrorReasonKey))
-            {
-                tooltip = T(status.ErrorReasonKey!);
-            }
-            else
-            {
-                tooltip = T("studio.triggers.hotkeyConflictTooltip");
-            }
-
-            CustomHotkeys.Add(new CustomHotkeyItemViewModel(hotkey, isRegistered, statusText, tooltip));
+            CustomHotkeys.Add(CreateHotkeyItem(hotkey, statuses));
         }
 
         OnPropertyChanged(nameof(HasCustomHotkeys));
+        RefreshSearchHotkeyStatuses();
+    }
+
+    private CustomHotkeyItemViewModel CreateHotkeyItem(string hotkey, IReadOnlyList<HotkeyRegistrationResult> statuses)
+    {
+        var canonical = NormalizeHotkeyText(hotkey) ?? hotkey;
+        var status = statuses.FirstOrDefault(s =>
+            string.Equals(s.HotkeyText, hotkey, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(NormalizeHotkeyText(s.HotkeyText) ?? s.HotkeyText, canonical, StringComparison.OrdinalIgnoreCase));
+
+        var isRegistered = status?.IsRegistered ?? true;
+        var statusText = isRegistered ? T("common.active") : T("common.conflict");
+        var tooltip = isRegistered
+            ? T("common.active")
+            : !string.IsNullOrWhiteSpace(status?.ErrorReasonKey)
+                ? T(status.ErrorReasonKey!)
+                : T("studio.triggers.hotkeyConflictTooltip");
+
+        return new CustomHotkeyItemViewModel(hotkey, isRegistered, statusText, tooltip);
+    }
+
+    private void RefreshSearchHotkeyStatuses()
+    {
+        IReadOnlyList<HotkeyRegistrationResult> statuses;
+        try
+        {
+            statuses = _getSearchHotkeyStatuses?.Invoke() ?? [];
+        }
+        catch
+        {
+            statuses = [];
+        }
+
+        SearchHotkeys.Clear();
+        foreach (var hotkey in SearchConfig.Hotkeys ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(hotkey))
+            {
+                SearchHotkeys.Add(CreateHotkeyItem(hotkey, statuses));
+            }
+        }
+
+        OnPropertyChanged(nameof(HasSearchHotkeys));
     }
 
     private void ScheduleHotkeyStatusRefresh()
     {
-        if (_getHotkeyStatuses is null)
+        if (_getHotkeyStatuses is null && _getSearchHotkeyStatuses is null)
         {
             return;
         }
@@ -1437,6 +1622,223 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
                 CommitConfigEdit(recomputeLayout: false);
             }
         }
+    }
+
+    // --- Quick Search ---
+
+    private SearchConfig SearchConfig => _config.Search ??= new SearchConfig();
+
+    public bool SearchEnabled
+    {
+        get => SearchConfig.Enabled;
+        set
+        {
+            if (SearchConfig.Enabled != value)
+            {
+                SearchConfig.Enabled = value;
+                OnPropertyChanged();
+                CommitConfigEdit(recomputeLayout: false);
+                ScheduleHotkeyStatusRefresh();
+            }
+        }
+    }
+
+    public bool HasSearchHotkeys => SearchHotkeys.Count > 0;
+
+    public string PendingSearchHotkeyText
+    {
+        get => _pendingSearchHotkeyText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (!string.Equals(_pendingSearchHotkeyText, next, StringComparison.Ordinal))
+            {
+                _pendingSearchHotkeyText = next;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(CanAddPendingSearchHotkey));
+                if (next.Length > 0)
+                {
+                    SearchHotkeyFeedbackText = string.Empty;
+                }
+            }
+        }
+    }
+
+    public bool CanAddPendingSearchHotkey => !string.IsNullOrWhiteSpace(_pendingSearchHotkeyText);
+
+    public string SearchHotkeyFeedbackText
+    {
+        get => _searchHotkeyFeedbackText;
+        private set
+        {
+            if (!string.Equals(_searchHotkeyFeedbackText, value, StringComparison.Ordinal))
+            {
+                _searchHotkeyFeedbackText = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasSearchHotkeyFeedback));
+            }
+        }
+    }
+
+    public bool HasSearchHotkeyFeedback => !string.IsNullOrEmpty(_searchHotkeyFeedbackText);
+
+    public bool AddPendingSearchHotkey() => AddSearchHotkey(_pendingSearchHotkeyText);
+
+    public bool AddSearchHotkey(string? hotkeyText)
+    {
+        var canonical = NormalizeHotkeyText(hotkeyText);
+        if (canonical is null)
+        {
+            SearchHotkeyFeedbackText = T("studio.triggers.hotkeyInvalid");
+            return false;
+        }
+
+        var list = SearchConfig.Hotkeys ??= [];
+        if (ContainsHotkey(list, canonical) || ContainsHotkey(_config.Activation.CustomHotkeys, canonical))
+        {
+            SearchHotkeyFeedbackText = T("studio.triggers.hotkeyDuplicate");
+            return false;
+        }
+
+        list.Add(canonical);
+        CommitConfigEdit(recomputeLayout: false);
+        PendingSearchHotkeyText = string.Empty;
+        SearchHotkeyFeedbackText = string.Empty;
+        RefreshSearchHotkeyStatuses();
+        ScheduleHotkeyStatusRefresh();
+        return true;
+    }
+
+    public bool RemoveSearchHotkey(string? hotkeyText)
+    {
+        if (string.IsNullOrWhiteSpace(hotkeyText) || SearchConfig.Hotkeys is null)
+        {
+            return false;
+        }
+
+        var removed = SearchConfig.Hotkeys.RemoveAll(h => string.Equals(h, hotkeyText, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0)
+        {
+            return false;
+        }
+
+        CommitConfigEdit(recomputeLayout: false);
+        SearchHotkeyFeedbackText = string.Empty;
+        RefreshSearchHotkeyStatuses();
+        ScheduleHotkeyStatusRefresh();
+        return true;
+    }
+
+    public string FileSearchPrefix
+    {
+        get => SearchConfig.FileSearchPrefix == " " ? " " : "/";
+        set
+        {
+            var next = value == " " ? " " : "/";
+            if (!string.Equals(SearchConfig.FileSearchPrefix, next, StringComparison.Ordinal))
+            {
+                SearchConfig.FileSearchPrefix = next;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsFilePrefixSlash));
+                OnPropertyChanged(nameof(IsFilePrefixSpace));
+                CommitConfigEdit(recomputeLayout: false);
+            }
+        }
+    }
+
+    public bool IsFilePrefixSlash
+    {
+        get => FileSearchPrefix == "/";
+        set
+        {
+            if (value)
+            {
+                FileSearchPrefix = "/";
+            }
+        }
+    }
+
+    public bool IsFilePrefixSpace
+    {
+        get => FileSearchPrefix == " ";
+        set
+        {
+            if (value)
+            {
+                FileSearchPrefix = " ";
+            }
+        }
+    }
+
+    public bool UseEverythingIpc
+    {
+        get => SearchConfig.UseEverythingIpc;
+        set
+        {
+            if (SearchConfig.UseEverythingIpc != value)
+            {
+                SearchConfig.UseEverythingIpc = value;
+                OnPropertyChanged();
+                CommitConfigEdit(recomputeLayout: false);
+                RefreshEverythingAvailability();
+            }
+        }
+    }
+
+    public bool UseWindowsSearchFallback
+    {
+        get => SearchConfig.UseWindowsSearchFallback;
+        set
+        {
+            if (SearchConfig.UseWindowsSearchFallback != value)
+            {
+                SearchConfig.UseWindowsSearchFallback = value;
+                OnPropertyChanged();
+                CommitConfigEdit(recomputeLayout: false);
+            }
+        }
+    }
+
+    public int SearchMaxResults
+    {
+        get => Math.Clamp(SearchConfig.MaxResults, MinSearchResults, MaxSearchResults);
+        set
+        {
+            var clamped = Math.Clamp(value, MinSearchResults, MaxSearchResults);
+            if (SearchConfig.MaxResults != clamped)
+            {
+                SearchConfig.MaxResults = clamped;
+                OnPropertyChanged();
+                CommitConfigEdit(recomputeLayout: false);
+            }
+        }
+    }
+
+    /// <summary>Last on-demand Everything probe result (refreshed when the Triggers tab opens or the toggle changes).</summary>
+    public bool IsEverythingAvailable => _isEverythingRunning;
+
+    public string EverythingStatusText =>
+        _isEverythingRunning ? T("studio.triggers.everythingDetected") : T("studio.triggers.everythingNotRunning");
+
+    public void RefreshEverythingAvailability()
+    {
+        bool available;
+        try
+        {
+            available = _isEverythingAvailable?.Invoke() ?? false;
+        }
+        catch
+        {
+            available = false;
+        }
+
+        if (_isEverythingRunning != available)
+        {
+            _isEverythingRunning = available;
+            OnPropertyChanged(nameof(IsEverythingAvailable));
+        }
+
+        OnPropertyChanged(nameof(EverythingStatusText));
     }
 
     // --- System section ---
@@ -1742,6 +2144,28 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Moves a slice from one position to another on the current menu level (live drag-reorder on the preview canvas).
+    /// </summary>
+    public bool ReorderSlot(int fromIndex, int toIndex)
+    {
+        var slices = _menuSession.CurrentNode.Slices;
+        if (fromIndex < 0 || fromIndex >= slices.Count || toIndex < 0 || toIndex >= slices.Count || fromIndex == toIndex)
+        {
+            return false;
+        }
+
+        var moved = slices[fromIndex];
+        slices.RemoveAt(fromIndex);
+        slices.Insert(toIndex, moved);
+        RebuildSliceRows();
+        _selectedSlotIndex = toIndex;
+        NotifySlotSelectionChanged();
+        CommitConfigEdit(recomputeLayout: true);
+        StatusMessage = F("studio.wheel.statusReordered", fromIndex + 1, toIndex + 1);
+        return true;
+    }
+
     public void ConvertSelectedToSubmenu()
     {
         if (SelectedSlot is null)
@@ -2005,6 +2429,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         slice.Arguments = candidate.Arguments;
         slice.WorkingDirectory = candidate.WorkingDirectory;
         slice.IconPath = null;
+        slice.VectorIconKey = null;
         slice.Children = null;
     }
 
@@ -2104,11 +2529,16 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         return -1;
     }
 
+    private static bool ContainsHotkey(IEnumerable<string>? hotkeys, string canonical) =>
+        hotkeys is not null &&
+        hotkeys.Any(h => string.Equals(NormalizeHotkeyText(h) ?? h, canonical, StringComparison.OrdinalIgnoreCase));
+
     private static void ConfigureSliceFromPath(SliceItem slice, string path)
     {
         slice.Arguments = string.Empty;
         slice.WorkingDirectory = string.Empty;
         slice.IconPath = null;
+        slice.VectorIconKey = null;
         slice.Children = null;
 
         if (Directory.Exists(path))
@@ -2493,6 +2923,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         _menuSession.ResetToRoot(_config.RootMenu);
         RefreshAllCollections();
         RecomputeGeometry(notifyCanvas: true);
+        SyncSelectedSlotAccentText();
+        SyncVectorIconSelection();
+        RefreshEverythingAvailability();
 
         OnPropertyChanged(string.Empty);
         _onConfigReloaded?.Invoke(_config);
@@ -2610,6 +3043,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(Geometry));
         OnPropertyChanged(nameof(Layout));
         OnPropertyChanged(nameof(Theme));
+        OnPropertyChanged(nameof(ActivePatternKind));
+        OnPropertyChanged(nameof(ActivePatternName));
+        OnPropertyChanged(nameof(ActivePatternText));
         if (notifyCanvas)
         {
             VisualPreviewChanged?.Invoke(this, EventArgs.Empty);
@@ -2640,6 +3076,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
                 item.Arguments = string.Empty;
                 item.WorkingDirectory = string.Empty;
                 item.IconPath = null;
+                item.VectorIconKey = null;
+                item.AccentOverride = null;
                 item.Children = null;
                 break;
 
@@ -2727,45 +3165,39 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(SelectedSlotWorkingDirectory));
         OnPropertyChanged(nameof(SelectedSlotIconPath));
         OnPropertyChanged(nameof(SelectedSystemCommandKind));
+        OnPropertyChanged(nameof(SelectedSlotAccentOverride));
+        OnPropertyChanged(nameof(HasSelectedSlotAccent));
+        OnPropertyChanged(nameof(SelectedSlotAccentPreview));
+        OnPropertyChanged(nameof(SelectedSlotVectorIconKey));
+        OnPropertyChanged(nameof(IsVectorIconAuto));
+        OnPropertyChanged(nameof(HasSelectedSlotVectorIcon));
+        OnPropertyChanged(nameof(SelectedSlotVectorGeometry));
+        SyncSelectedSlotAccentText();
+        SyncVectorIconSelection();
     }
 
     private void NotifyContextualLayoutFlags()
     {
-        OnPropertyChanged(nameof(IsEdgeLayout));
-        OnPropertyChanged(nameof(IsEdgeArc));
-        OnPropertyChanged(nameof(IsRadialOrArc));
-        OnPropertyChanged(nameof(IsSectorShape));
-        OnPropertyChanged(nameof(IsRoundedSquareShape));
-        OnPropertyChanged(nameof(ShowWheelRadius));
-        OnPropertyChanged(nameof(ShowNodeSize));
+        OnPropertyChanged(nameof(IsCircularWheelMode));
+        OnPropertyChanged(nameof(IsAdaptivePolygonMode));
         OnPropertyChanged(nameof(ShowAngularGap));
         OnPropertyChanged(nameof(ShowItemGap));
-        OnPropertyChanged(nameof(ShowCornerRadius));
-        OnPropertyChanged(nameof(ShowEdgeAnchor));
-        OnPropertyChanged(nameof(ShowArcSweep));
-        OnPropertyChanged(nameof(ShowStartAngle));
-        OnPropertyChanged(nameof(ShowEdgeOffset));
-        OnPropertyChanged(nameof(ShowWheelPlacement));
-        OnPropertyChanged(nameof(ShowEdgeBarSectorNote));
+        OnPropertyChanged(nameof(ActivePatternKind));
+        OnPropertyChanged(nameof(ActivePatternName));
+        OnPropertyChanged(nameof(ActivePatternText));
     }
 
     private void NotifyLayoutProperties()
     {
         OnPropertyChanged(nameof(Layout));
         OnPropertyChanged(nameof(LayoutMode));
-        OnPropertyChanged(nameof(ItemShape));
         NotifyContextualLayoutFlags();
         OnPropertyChanged(nameof(OuterRadiusDip));
         OnPropertyChanged(nameof(InnerRadiusDip));
-        OnPropertyChanged(nameof(NodeSizeDip));
         OnPropertyChanged(nameof(ItemGapDip));
         OnPropertyChanged(nameof(AngularGapDeg));
         OnPropertyChanged(nameof(CornerRadiusDip));
         OnPropertyChanged(nameof(StartAngleOffsetDeg));
-        OnPropertyChanged(nameof(EdgeSide));
-        OnPropertyChanged(nameof(EdgeAlignment));
-        OnPropertyChanged(nameof(EdgeOffsetDip));
-        OnPropertyChanged(nameof(ArcSweepDeg));
     }
 
     private void NotifyThemeProperties()
@@ -2783,10 +3215,19 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(LabelMode));
         OnPropertyChanged(nameof(BackdropDimOpacity));
         OnPropertyChanged(nameof(BackdropDimPercent));
+        OnPropertyChanged(nameof(ShowDigitBadges));
+        OnPropertyChanged(nameof(SelectedSlotAccentPreview));
     }
 
-    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+    {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        if (propertyName == nameof(SelectedSlotIcon))
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowSelectedSlotImage)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowSelectedSlotPlaceholder)));
+        }
+    }
 
     public void Dispose()
     {

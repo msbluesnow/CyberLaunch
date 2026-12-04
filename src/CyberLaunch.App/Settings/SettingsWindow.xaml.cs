@@ -22,6 +22,7 @@ public partial class SettingsWindow : Window
         PreviewCanvas.SlotSelected += OnCanvasSlotSelected;
         PreviewCanvas.SlotInvoked += OnCanvasSlotInvoked;
         PreviewCanvas.EmptySlotInvoked += OnCanvasEmptySlotInvoked;
+        PreviewCanvas.SlotReordered += OnCanvasSlotReordered;
         PreviewCanvas.BackRequested += OnCanvasBackRequested;
         PreviewCanvas.SlotFilesDropped += OnCanvasSlotFilesDropped;
 
@@ -49,6 +50,7 @@ public partial class SettingsWindow : Window
         PreviewCanvas.SlotSelected -= OnCanvasSlotSelected;
         PreviewCanvas.SlotInvoked -= OnCanvasSlotInvoked;
         PreviewCanvas.EmptySlotInvoked -= OnCanvasEmptySlotInvoked;
+        PreviewCanvas.SlotReordered -= OnCanvasSlotReordered;
         PreviewCanvas.BackRequested -= OnCanvasBackRequested;
         PreviewCanvas.SlotFilesDropped -= OnCanvasSlotFilesDropped;
         _viewModel.VisualPreviewChanged -= OnVisualPreviewChanged;
@@ -99,6 +101,11 @@ public partial class SettingsWindow : Window
     {
         _viewModel.SelectedSlotIndex = e.SlotIndex;
         _viewModel.ActiveTabIndex = 0;
+    }
+
+    private void OnCanvasSlotReordered(object? sender, SlotReorderedEventArgs e)
+    {
+        _viewModel.ReorderSlot(e.FromIndex, e.ToIndex);
     }
 
     private void OnCanvasBackRequested(object? sender, EventArgs e)

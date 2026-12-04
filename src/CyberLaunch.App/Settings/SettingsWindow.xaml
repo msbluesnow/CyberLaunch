@@ -219,6 +219,7 @@
                                                      IsDesignMode="True"
                                                      AllowDrop="True"
                                                      DisableAllAnimations="{Binding DisableAllAnimations}"
+                                                     ShowSearchButton="{Binding SearchEnabled}"
                                                      MenuNode="{Binding CurrentMenuNode}"
                                                      Breadcrumbs="{Binding Breadcrumbs}"
                                                      CanGoBack="{Binding CanGoBack}"
