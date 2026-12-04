@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Windows;
+using System.Windows.Interop;
 using CyberLaunch.App.Overlay.Controls;
 using CyberLaunch.Core.Config;
 
@@ -7,12 +9,14 @@ namespace CyberLaunch.App.Settings;
 public partial class SettingsWindow : Window
 {
     private readonly SettingsViewModel _viewModel;
+    private nint _hwnd;
 
     public SettingsWindow(SettingsViewModel viewModel)
     {
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         DataContext = _viewModel;
 
+        StudioResources.MergeInto(this);
         InitializeComponent();
 
         PreviewCanvas.SlotSelected += OnCanvasSlotSelected;
@@ -22,7 +26,7 @@ public partial class SettingsWindow : Window
         PreviewCanvas.SlotFilesDropped += OnCanvasSlotFilesDropped;
 
         _viewModel.VisualPreviewChanged += OnVisualPreviewChanged;
-        Closed += OnWindowClosed;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
     }
 
     public SettingsViewModel ViewModel => _viewModel;
@@ -31,6 +35,41 @@ public partial class SettingsWindow : Window
     {
         _viewModel.FocusSlot(menuPath, slotIndex);
         PreviewCanvas.RefreshVisuals();
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _hwnd = new WindowInteropHelper(this).Handle;
+        _viewModel.ApplyWindowTransitions(_hwnd);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        PreviewCanvas.SlotSelected -= OnCanvasSlotSelected;
+        PreviewCanvas.SlotInvoked -= OnCanvasSlotInvoked;
+        PreviewCanvas.EmptySlotInvoked -= OnCanvasEmptySlotInvoked;
+        PreviewCanvas.BackRequested -= OnCanvasBackRequested;
+        PreviewCanvas.SlotFilesDropped -= OnCanvasSlotFilesDropped;
+        _viewModel.VisualPreviewChanged -= OnVisualPreviewChanged;
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel.Dispose();
+
+        base.OnClosed(e);
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName) ||
+            e.PropertyName == nameof(SettingsViewModel.DisableAllAnimations))
+        {
+            _viewModel.ApplyWindowTransitions(_hwnd);
+        }
+
+        if (e.PropertyName == nameof(SettingsViewModel.ActiveTabIndex))
+        {
+            InspectorScroll?.ScrollToTop();
+        }
     }
 
     private void OnVisualPreviewChanged(object? sender, EventArgs e)
@@ -80,16 +119,5 @@ public partial class SettingsWindow : Window
     private void OnShowPreviewOnDesktopClick(object sender, RoutedEventArgs e)
     {
         _viewModel.ShowPreviewOnDesktop();
-    }
-
-    private void OnWindowClosed(object? sender, EventArgs e)
-    {
-        PreviewCanvas.SlotSelected -= OnCanvasSlotSelected;
-        PreviewCanvas.SlotInvoked -= OnCanvasSlotInvoked;
-        PreviewCanvas.EmptySlotInvoked -= OnCanvasEmptySlotInvoked;
-        PreviewCanvas.BackRequested -= OnCanvasBackRequested;
-        PreviewCanvas.SlotFilesDropped -= OnCanvasSlotFilesDropped;
-        _viewModel.VisualPreviewChanged -= OnVisualPreviewChanged;
-        Closed -= OnWindowClosed;
     }
 }

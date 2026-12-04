@@ -1,13 +1,13 @@
 using System.Windows;
 using System.Windows.Controls;
-using CyberLaunch.Core.Config;
 
 namespace CyberLaunch.App.Settings.Views;
 
-public partial class StyleTabView : UserControl
+public partial class AppearanceSectionView : UserControl
 {
-    public StyleTabView()
+    public AppearanceSectionView()
     {
+        StudioResources.MergeInto(this);
         InitializeComponent();
     }
 
@@ -15,15 +15,15 @@ public partial class StyleTabView : UserControl
 
     private void OnThemeCardClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: ThemePreset preset })
+        if (sender is FrameworkElement { DataContext: ThemeCardViewModel card })
         {
-            Vm?.ApplyThemePreset(preset);
+            Vm?.ApplyThemePreset(card.Preset);
         }
     }
 
-    private void OnSaveThemePresetClick(object sender, RoutedEventArgs e) => Vm?.SaveCustomThemePreset();
+    private void OnSaveThemeClick(object sender, RoutedEventArgs e) => Vm?.SaveCustomThemePreset();
 
-    private void OnDeleteThemePresetClick(object sender, RoutedEventArgs e) => Vm?.DeleteSelectedCustomThemePreset();
+    private void OnDeleteThemeClick(object sender, RoutedEventArgs e) => Vm?.DeleteSelectedCustomThemePreset();
 
     private void OnAccentSwatchClick(object sender, RoutedEventArgs e)
     {
@@ -41,7 +41,7 @@ public partial class StyleTabView : UserControl
         }
     }
 
-    private void OnHoverBackgroundSwatchClick(object sender, RoutedEventArgs e)
+    private void OnHoverSwatchClick(object sender, RoutedEventArgs e)
     {
         if (Vm is not null && sender is Button { Tag: string hex })
         {
