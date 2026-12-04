@@ -3,7 +3,7 @@
     <OutputType>Package</OutputType>
     <InstallerPlatform>x64</InstallerPlatform>
     <OutputName>CyberLaunch</OutputName>
-    <AppVersion Condition="'$(AppVersion)' == ''">1.0.0</AppVersion>
+    <AppVersion Condition="'$(AppVersion)' == ''">1.1.0</AppVersion>
     <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildThisFileDirectory)..\..\publish\win-x64</PublishDir>
     <DefineConstants>$(DefineConstants);AppVersion=$(AppVersion);PublishDir=$(PublishDir)</DefineConstants>
     <!-- ICE91 is a standard informational warning for per-user packages installing into LocalAppDataFolder. -->
