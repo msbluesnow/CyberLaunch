@@ -142,7 +142,7 @@ public partial class App : Application
             SyncAutoStartIfChanged(_config.Activation.AutoStartWithWindows);
 
             startupTimer.Stop();
-            _logger.Info($"COLD_START_MS={startupTimer.Elapsed.TotalMilliseconds:F2}");
+            _logger.Info(FormattableString.Invariant($"COLD_START_MS={startupTimer.Elapsed.TotalMilliseconds:F2}"));
 
             if (isSmokeCycle)
             {
