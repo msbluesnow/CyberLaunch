@@ -30,6 +30,6 @@
 - [docs/SWARM_PLAYBOOK.md](docs/SWARM_PLAYBOOK.md) — готовый промпт для старта роя агентов (`/swarm` / `/teamwork`) и распределение ролей по папкам.
 
 ## Быстрый старт в Antigravity
-1. Откройте папку `C:\Users\gaudi\.gemini\antigravity\scratch\CyberLaunch` как активное рабочее пространство (**Active Workspace**) в Antigravity.
+1. Откройте папку `C:\Users\gaudi\Documents\CyberLaunch` как активное рабочее пространство (**Active Workspace**) в Antigravity.
 2. Запустите `/swarm` (или `/teamwork`) и вставьте готовый стартовый промпт из [docs/SWARM_PLAYBOOK.md](docs/SWARM_PLAYBOOK.md).
 3. Если вы хотите подтвердить выбор `.NET 8 + WPF` или сменить стек — напишите это прямо в том же сообщении при запуске роя.

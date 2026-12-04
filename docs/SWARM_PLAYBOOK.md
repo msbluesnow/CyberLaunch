@@ -1,11 +1,11 @@
 # Cyber Launch — Swarm Playbook
 
-Этот файл подготовлен для запуска **роя агентов** (через `/swarm` или `/teamwork`) сразу после открытия папки `C:\Users\gaudi\.gemini\antigravity\scratch\CyberLaunch` в Antigravity.
+Этот файл подготовлен для запуска **роя агентов** (через `/swarm` или `/teamwork`) сразу после открытия папки `C:\Users\gaudi\Documents\CyberLaunch` в Antigravity.
 
 ---
 
 ## 1. Как запустить работу роя
-1. Откройте папку `C:\Users\gaudi\.gemini\antigravity\scratch\CyberLaunch` как активное рабочее пространство (**Active Workspace**) в Antigravity.
+1. Откройте папку `C:\Users\gaudi\Documents\CyberLaunch` как активное рабочее пространство (**Active Workspace**) в Antigravity.
 2. Введите `/swarm` (или `/teamwork`) и вставьте стартовый промпт из раздела 2 ниже.
 3. При желании в первой строке допишите, подтверждаете ли вы стек **`.NET 8 + WPF`** или выбираете другой (например, `Rust + Win32/Direct2D`).
 
