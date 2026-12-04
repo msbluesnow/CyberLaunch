@@ -25,7 +25,7 @@ public sealed class ConfigStoreTests : IDisposable
     {
         var store = new ConfigStore(_tempDir);
         var config = DefaultConfigFactory.CreateDefault("chrome.exe", "Chrome");
-        config.Layout.Mode = LayoutMode.EdgeArc;
+        config.Layout.Mode = LayoutMode.AdaptivePolygon;
         config.Layout.EdgeSide = EdgeSide.Left;
         config.Theme.AccentColor = "#C084FC";
         config.Theme.BackdropDimOpacity = 0.25;
@@ -39,7 +39,7 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.True(File.Exists(store.BackupPath));
 
         var loaded = store.Load();
-        Assert.Equal(LayoutMode.EdgeArc, loaded.Layout.Mode);
+        Assert.Equal(LayoutMode.AdaptivePolygon, loaded.Layout.Mode);
         Assert.Equal(EdgeSide.Left, loaded.Layout.EdgeSide);
         Assert.Equal(240, loaded.Layout.OuterRadiusDip);
         Assert.Equal("#C084FC", loaded.Theme.AccentColor);
@@ -78,7 +78,7 @@ public sealed class ConfigStoreTests : IDisposable
         File.WriteAllText(store.BackupPath, "{ bad backup");
 
         var loaded = store.Load();
-        Assert.Equal(3, loaded.SchemaVersion);
+        Assert.Equal(4, loaded.SchemaVersion);
         Assert.Equal(8, loaded.RootMenu.Slices.Count);
         Assert.Equal(4, loaded.RootMenu.Slices.Count(s => s.ActionType == ActionType.Empty));
     }
@@ -107,14 +107,22 @@ public sealed class ConfigStoreTests : IDisposable
         var config = new AppConfig
         {
             Activation = new ActivationConfig { HoverDwellMs = 9999 },
+            Search = new SearchConfig
+            {
+                Hotkeys = ["alt+space", "Alt+Space", "Ctrl+Shift+K", "garbage"],
+                FileSearchPrefix = "invalid",
+                MaxResults = 99
+            },
             Layout = new LayoutConfig
             {
+                Mode = LayoutMode.EdgeArc,
                 OuterRadiusDip = 999,
                 InnerRadiusDip = 5,
                 NodeSizeDip = double.NaN,
                 ItemGapDip = -10,
                 AngularGapDeg = 50,
                 CornerRadiusDip = 100,
+                StartAngleOffsetDeg = 400,
                 EdgeOffsetDip = 200,
                 ArcSweepDeg = 30
             },
@@ -138,13 +146,20 @@ public sealed class ConfigStoreTests : IDisposable
 
         var normalized = ConfigValidator.Normalize(config);
 
+        Assert.Equal(4, normalized.SchemaVersion);
         Assert.Equal(2000, normalized.Activation.HoverDwellMs);
+        Assert.Equal(new[] { "Alt+Space", "Ctrl+Shift+K" }, normalized.Search.Hotkeys);
+        Assert.Equal("/", normalized.Search.FileSearchPrefix);
+        Assert.Equal(15, normalized.Search.MaxResults);
+
+        Assert.Equal(LayoutMode.CircularWheel, normalized.Layout.Mode);
         Assert.Equal(320, normalized.Layout.OuterRadiusDip);
-        Assert.Equal(28, normalized.Layout.InnerRadiusDip);
+        Assert.Equal(36, normalized.Layout.InnerRadiusDip);
         Assert.Equal(64, normalized.Layout.NodeSizeDip);
         Assert.Equal(0, normalized.Layout.ItemGapDip);
         Assert.Equal(14, normalized.Layout.AngularGapDeg);
-        Assert.Equal(32, normalized.Layout.CornerRadiusDip);
+        Assert.Equal(24, normalized.Layout.CornerRadiusDip);
+        Assert.Equal(180, normalized.Layout.StartAngleOffsetDeg);
         Assert.Equal(48, normalized.Layout.EdgeOffsetDip);
         Assert.Equal(90, normalized.Layout.ArcSweepDeg);
 
@@ -155,10 +170,70 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(0.60, normalized.Theme.BackdropDimOpacity);
 
         Assert.Equal("Main", normalized.RootMenu.Title);
-        Assert.Equal(4, normalized.RootMenu.Slices.Count);
+        Assert.Equal(3, normalized.RootMenu.Slices.Count);
         Assert.Equal("+ Add", normalized.RootMenu.Slices[0].Label);
         Assert.Equal(string.Empty, normalized.RootMenu.Slices[0].Target);
         Assert.False(string.IsNullOrWhiteSpace(normalized.RootMenu.Slices[0].Id));
+    }
+
+    [Theory]
+    [InlineData(LayoutMode.RadialWheel)]
+    [InlineData(LayoutMode.EdgeArc)]
+    [InlineData(LayoutMode.EdgeBar)]
+    public void ConfigValidator_MigratesLegacyLayoutModesToCircularWheel(LayoutMode legacyMode)
+    {
+        var config = new AppConfig
+        {
+            SchemaVersion = 3,
+            Layout = new LayoutConfig { Mode = legacyMode }
+        };
+
+        var normalized = ConfigValidator.Normalize(config);
+
+        Assert.Equal(4, normalized.SchemaVersion);
+        Assert.Equal(LayoutMode.CircularWheel, normalized.Layout.Mode);
+    }
+
+    [Fact]
+    public void ConfigValidator_NormalizesSearchPrefixAndMaxResultsBounds()
+    {
+        var spaceConfig = new AppConfig
+        {
+            Search = new SearchConfig { FileSearchPrefix = " ", MaxResults = 1 }
+        };
+        var normalizedSpace = ConfigValidator.Normalize(spaceConfig);
+        Assert.Equal(" ", normalizedSpace.Search.FileSearchPrefix);
+        Assert.Equal(4, normalizedSpace.Search.MaxResults);
+
+        var slashConfig = new AppConfig
+        {
+            Search = new SearchConfig { FileSearchPrefix = "/", MaxResults = 10 }
+        };
+        var normalizedSlash = ConfigValidator.Normalize(slashConfig);
+        Assert.Equal("/", normalizedSlash.Search.FileSearchPrefix);
+        Assert.Equal(10, normalizedSlash.Search.MaxResults);
+    }
+
+    [Fact]
+    public void BuiltInPresets_ContainsExactFiveV11LayoutPresets()
+    {
+        Assert.Equal(5, BuiltInPresets.LayoutPresets.Count);
+        Assert.Equal(
+            new[]
+            {
+                "Cyber Wheel",
+                "Adaptive Cyber Poly",
+                "Sharp Honeycomb & Grid",
+                "Soft Glass Poly",
+                "Compact Wheel"
+            },
+            BuiltInPresets.LayoutPresets.Select(p => p.Name).ToArray());
+
+        Assert.Equal(LayoutMode.CircularWheel, BuiltInPresets.LayoutPresets[0].Layout.Mode);
+        Assert.Equal(LayoutMode.AdaptivePolygon, BuiltInPresets.LayoutPresets[1].Layout.Mode);
+        Assert.Equal(0, BuiltInPresets.LayoutPresets[2].Layout.CornerRadiusDip);
+        Assert.Equal(16, BuiltInPresets.LayoutPresets[3].Layout.CornerRadiusDip);
+        Assert.Equal(LayoutMode.CircularWheel, BuiltInPresets.LayoutPresets[4].Layout.Mode);
     }
 
     [Fact]

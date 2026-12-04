@@ -6,117 +6,43 @@ public static class BuiltInPresets
 {
     public static IReadOnlyList<LayoutPreset> LayoutPresets { get; } =
     [
-        new LayoutPreset
-        {
-            Name = "Cyber Wheel",
-            IsBuiltIn = true,
-            Layout = new LayoutConfig
-            {
-                Mode = LayoutMode.RadialWheel,
-                ItemShape = ItemShape.Sector,
-                OuterRadiusDip = 188,
-                InnerRadiusDip = 50,
-                NodeSizeDip = 64,
-                ItemGapDip = 10,
-                AngularGapDeg = 4.0,
-                CornerRadiusDip = 14,
-                StartAngleOffsetDeg = 0,
-                EdgeSide = EdgeSide.Bottom,
-                EdgeAlignment = EdgeAlignment.Center,
-                EdgeOffsetDip = 16,
-                ArcSweepDeg = 160,
-                ActivePresetName = "Cyber Wheel"
-            }
-        },
-        new LayoutPreset
-        {
-            Name = "Floating Circles",
-            IsBuiltIn = true,
-            Layout = new LayoutConfig
-            {
-                Mode = LayoutMode.RadialWheel,
-                ItemShape = ItemShape.Circle,
-                OuterRadiusDip = 196,
-                InnerRadiusDip = 52,
-                NodeSizeDip = 68,
-                ItemGapDip = 12,
-                AngularGapDeg = 4.0,
-                CornerRadiusDip = 16,
-                StartAngleOffsetDeg = 0,
-                EdgeSide = EdgeSide.Bottom,
-                EdgeAlignment = EdgeAlignment.Center,
-                EdgeOffsetDip = 16,
-                ArcSweepDeg = 160,
-                ActivePresetName = "Floating Circles"
-            }
-        },
-        new LayoutPreset
-        {
-            Name = "Left Edge Fan",
-            IsBuiltIn = true,
-            Layout = new LayoutConfig
-            {
-                Mode = LayoutMode.EdgeArc,
-                ItemShape = ItemShape.Sector,
-                OuterRadiusDip = 220,
-                InnerRadiusDip = 56,
-                NodeSizeDip = 64,
-                ItemGapDip = 10,
-                AngularGapDeg = 4.0,
-                CornerRadiusDip = 14,
-                StartAngleOffsetDeg = 0,
-                EdgeSide = EdgeSide.Left,
-                EdgeAlignment = EdgeAlignment.Center,
-                EdgeOffsetDip = 16,
-                ArcSweepDeg = 160,
-                ActivePresetName = "Left Edge Fan"
-            }
-        },
-        new LayoutPreset
-        {
-            Name = "Bottom Circle Bar",
-            IsBuiltIn = true,
-            Layout = new LayoutConfig
-            {
-                Mode = LayoutMode.EdgeBar,
-                ItemShape = ItemShape.Circle,
-                OuterRadiusDip = 188,
-                InnerRadiusDip = 48,
-                NodeSizeDip = 62,
-                ItemGapDip = 12,
-                AngularGapDeg = 4.0,
-                CornerRadiusDip = 14,
-                StartAngleOffsetDeg = 0,
-                EdgeSide = EdgeSide.Bottom,
-                EdgeAlignment = EdgeAlignment.Center,
-                EdgeOffsetDip = 18,
-                ArcSweepDeg = 160,
-                ActivePresetName = "Bottom Circle Bar"
-            }
-        },
-        new LayoutPreset
-        {
-            Name = "Right Hex Bar",
-            IsBuiltIn = true,
-            Layout = new LayoutConfig
-            {
-                Mode = LayoutMode.EdgeBar,
-                ItemShape = ItemShape.Hexagon,
-                OuterRadiusDip = 188,
-                InnerRadiusDip = 48,
-                NodeSizeDip = 64,
-                ItemGapDip = 10,
-                AngularGapDeg = 4.0,
-                CornerRadiusDip = 12,
-                StartAngleOffsetDeg = 0,
-                EdgeSide = EdgeSide.Right,
-                EdgeAlignment = EdgeAlignment.Center,
-                EdgeOffsetDip = 18,
-                ArcSweepDeg = 160,
-                ActivePresetName = "Right Hex Bar"
-            }
-        }
+        CreateLayoutPreset("Cyber Wheel", LayoutMode.CircularWheel, ItemShape.Sector, outer: 190, inner: 52, itemGap: 8, angularGap: 4.0, corner: 10),
+        CreateLayoutPreset("Adaptive Cyber Poly", LayoutMode.AdaptivePolygon, ItemShape.Hexagon, outer: 196, inner: 54, itemGap: 8, angularGap: 4.0, corner: 8),
+        CreateLayoutPreset("Sharp Honeycomb & Grid", LayoutMode.AdaptivePolygon, ItemShape.Hexagon, outer: 204, inner: 54, itemGap: 6, angularGap: 4.0, corner: 0),
+        CreateLayoutPreset("Soft Glass Poly", LayoutMode.AdaptivePolygon, ItemShape.Hexagon, outer: 196, inner: 54, itemGap: 10, angularGap: 4.0, corner: 16),
+        CreateLayoutPreset("Compact Wheel", LayoutMode.CircularWheel, ItemShape.Sector, outer: 158, inner: 46, itemGap: 6, angularGap: 3.0, corner: 6)
     ];
+
+    private static LayoutPreset CreateLayoutPreset(
+        string name,
+        LayoutMode mode,
+        ItemShape shape,
+        double outer,
+        double inner,
+        double itemGap,
+        double angularGap,
+        double corner) => new()
+        {
+            Name = name,
+            IsBuiltIn = true,
+            Layout = new LayoutConfig
+            {
+                Mode = mode,
+                ItemShape = shape,
+                OuterRadiusDip = outer,
+                InnerRadiusDip = inner,
+                NodeSizeDip = 64,
+                ItemGapDip = itemGap,
+                AngularGapDeg = angularGap,
+                CornerRadiusDip = corner,
+                StartAngleOffsetDeg = 0,
+                EdgeSide = EdgeSide.Bottom,
+                EdgeAlignment = EdgeAlignment.Center,
+                EdgeOffsetDip = 16,
+                ArcSweepDeg = 160,
+                ActivePresetName = name
+            }
+        };
 
     public static IReadOnlyList<ThemePreset> ThemePresets { get; } =
     [

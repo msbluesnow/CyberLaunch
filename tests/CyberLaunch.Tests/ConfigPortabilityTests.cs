@@ -76,7 +76,7 @@ public sealed class ConfigPortabilityTests : IDisposable
 
         var package = JsonSerializer.Deserialize<PortableConfigPackage>(json, ConfigJsonOptions.Default)!;
         Assert.Equal("1.2.3", package.AppVersion);
-        Assert.Equal(3, package.Config.SchemaVersion);
+        Assert.Equal(4, package.Config.SchemaVersion);
 
         var app = package.Config.RootMenu.Slices.Single(s => s.Id == "app");
         Assert.Equal(@"%LOCALAPPDATA%\PROGRAMS\APP\APP.EXE", app.Target);
@@ -230,7 +230,7 @@ public sealed class ConfigPortabilityTests : IDisposable
 
         var report = new ConfigPortabilityService(null, bob.Tokens).ImportPortable(path, [], Path.Combine(_root, "icons"));
 
-        Assert.Equal(3, report.Config.SchemaVersion);
+        Assert.Equal(4, report.Config.SchemaVersion);
         Assert.Equal(new[] { "Ctrl+Alt+Space" }, report.Config.Activation.CustomHotkeys);
         Assert.True(report.Config.Display.DisableAllAnimations);
         Assert.Equal("Терминал", report.Config.RootMenu.Slices[0].Label);
@@ -389,7 +389,7 @@ public sealed class ConfigPortabilityTests : IDisposable
 
         var imported = new ConfigStore(Path.Combine(_root, "store")).ImportFrom(path);
         Assert.Equal("Neon Violet", imported.Theme.PresetName);
-        Assert.Equal(3, imported.SchemaVersion);
+        Assert.Equal(4, imported.SchemaVersion);
     }
 
     [Fact]

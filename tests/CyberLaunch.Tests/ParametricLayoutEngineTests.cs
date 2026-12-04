@@ -8,46 +8,40 @@ public sealed class ParametricLayoutEngineTests
 {
     private readonly ParametricLayoutEngine _engine = new();
 
-    public static IEnumerable<object[]> AllTopologiesShapesAndCounts()
+    public static IEnumerable<object[]> ModesAndCounts()
     {
         foreach (LayoutMode mode in Enum.GetValues<LayoutMode>())
         {
-            foreach (ItemShape shape in Enum.GetValues<ItemShape>())
+            foreach (var count in new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 })
             {
-                foreach (var count in new[] { 4, 8, 12 })
-                {
-                    yield return [mode, shape, count];
-                }
+                yield return [mode, count];
             }
         }
     }
 
     [Theory]
-    [MemberData(nameof(AllTopologiesShapesAndCounts))]
-    public void ComputeLayout_AllTopologiesShapesAndCounts_ProducesValidNonEmptyGeometry(
-        LayoutMode mode,
-        ItemShape shape,
-        int count)
+    [MemberData(nameof(ModesAndCounts))]
+    public void ComputeLayout_AllModesAndCountsZeroToTwelve_ProducesValidGeometry(LayoutMode mode, int count)
     {
         var config = new LayoutConfig
         {
             Mode = mode,
-            ItemShape = shape,
-            OuterRadiusDip = 188,
-            InnerRadiusDip = 50,
-            NodeSizeDip = 64,
-            ItemGapDip = 10,
+            ItemShape = ItemShape.Sector,
+            OuterRadiusDip = 190,
+            InnerRadiusDip = 52,
+            ItemGapDip = 8,
             AngularGapDeg = 4.0,
-            CornerRadiusDip = 14,
-            EdgeSide = EdgeSide.Left,
-            EdgeOffsetDip = 16,
-            ArcSweepDeg = 160
+            CornerRadiusDip = 10,
+            StartAngleOffsetDeg = 0
         };
 
         var layout = _engine.ComputeLayout(count, config);
 
-        Assert.Equal(mode, layout.Mode);
-        Assert.Equal(shape, layout.RequestedShape);
+        var expectedMode = mode == LayoutMode.AdaptivePolygon
+            ? LayoutMode.AdaptivePolygon
+            : LayoutMode.CircularWheel;
+
+        Assert.Equal(expectedMode, layout.Mode);
         Assert.Equal(count, layout.Slices.Count);
         Assert.True(layout.CanvasSize.Width > 0);
         Assert.True(layout.CanvasSize.Height > 0);
@@ -55,56 +49,88 @@ public sealed class ParametricLayoutEngineTests
         Assert.True(layout.Origin.Y > 0 && layout.Origin.Y < layout.CanvasSize.Height);
 
         AssertRectInsideCanvas(layout.Hub.BackButtonBounds, layout.CanvasSize);
+        AssertRectInsideCanvas(layout.Hub.SearchButtonBounds, layout.CanvasSize);
         AssertRectInsideCanvas(layout.Hub.SettingsButtonBounds, layout.CanvasSize);
+
+        Assert.False(RectsOverlap(layout.Hub.BackButtonBounds, layout.Hub.SearchButtonBounds));
+        Assert.False(RectsOverlap(layout.Hub.SearchButtonBounds, layout.Hub.SettingsButtonBounds));
         Assert.False(RectsOverlap(layout.Hub.BackButtonBounds, layout.Hub.SettingsButtonBounds));
 
         foreach (var slice in layout.Slices)
         {
             AssertRectInsideCanvas(slice.Bounds, layout.CanvasSize);
-            var hoverMag = Math.Sqrt((slice.HoverOffsetVector.X * slice.HoverOffsetVector.X) + (slice.HoverOffsetVector.Y * slice.HoverOffsetVector.Y));
-            Assert.InRange(hoverMag, 6.0, 8.0);
+            var hoverMag = Math.Sqrt(
+                (slice.HoverOffsetVector.X * slice.HoverOffsetVector.X) +
+                (slice.HoverOffsetVector.Y * slice.HoverOffsetVector.Y));
+            Assert.InRange(hoverMag, 6.9, 7.1);
         }
     }
 
-    [Fact]
-    public void RadialWheel_NorthClockwiseAngleSystem_PlacesZeroDegAtTwelveOClock()
+    [Theory]
+    [InlineData(LayoutMode.RadialWheel)]
+    [InlineData(LayoutMode.EdgeArc)]
+    [InlineData(LayoutMode.EdgeBar)]
+    public void ComputeLayout_LegacyModes_FallBackCleanlyToCircularWheel(LayoutMode legacyMode)
     {
         var config = new LayoutConfig
         {
-            Mode = LayoutMode.RadialWheel,
-            ItemShape = ItemShape.Circle,
-            OuterRadiusDip = 188,
+            Mode = legacyMode,
+            OuterRadiusDip = 190,
             InnerRadiusDip = 52,
-            NodeSizeDip = 60,
+            AngularGapDeg = 4.0,
+            CornerRadiusDip = 10
+        };
+
+        var layout = _engine.ComputeLayout(8, config);
+
+        Assert.Equal(LayoutMode.CircularWheel, layout.Mode);
+        Assert.Equal(PolygonPatternKind.Circular, layout.PatternKind);
+        Assert.Equal(ItemShape.Sector, layout.EffectiveShape);
+        Assert.True(layout.Hub.IsCircular);
+        Assert.Equal(8, layout.Slices.Count);
+    }
+
+    [Fact]
+    public void ComputeLayout_ClampsSliceCountBelowZeroAndAboveTwelve()
+    {
+        var config = new LayoutConfig { Mode = LayoutMode.CircularWheel };
+
+        Assert.Empty(_engine.ComputeLayout(-5, config).Slices);
+        Assert.Equal(12, _engine.ComputeLayout(99, config).Slices.Count);
+    }
+
+    [Fact]
+    public void CircularWheel_NorthClockwiseAngleSystem_PlacesZeroDegAtTwelveOClock()
+    {
+        var config = new LayoutConfig
+        {
+            Mode = LayoutMode.CircularWheel,
+            OuterRadiusDip = 190,
+            InnerRadiusDip = 52,
             StartAngleOffsetDeg = -45 // Slot 0 midpoint at (-45 + 45) = 0 deg (North)
         };
 
         var layout = _engine.ComputeLayout(4, config);
 
-        // Slot 0 centered at 0 deg (North): same X as origin, Y < origin.Y
         Assert.Equal(layout.Origin.X, layout.Slices[0].Center.X, 4);
         Assert.True(layout.Slices[0].Center.Y < layout.Origin.Y);
 
-        // Slot 1 centered at 90 deg (East): X > origin.X, same Y as origin
         Assert.True(layout.Slices[1].Center.X > layout.Origin.X);
         Assert.Equal(layout.Origin.Y, layout.Slices[1].Center.Y, 4);
 
-        // Slot 2 centered at 180 deg (South): same X as origin, Y > origin.Y
         Assert.Equal(layout.Origin.X, layout.Slices[2].Center.X, 4);
         Assert.True(layout.Slices[2].Center.Y > layout.Origin.Y);
 
-        // Slot 3 centered at 270 deg (West): X < origin.X, same Y as origin
         Assert.True(layout.Slices[3].Center.X < layout.Origin.X);
         Assert.Equal(layout.Origin.Y, layout.Slices[3].Center.Y, 4);
     }
 
     [Fact]
-    public void RadialWheel_Sector_WithMaxSlicesAndMaxAngularGap_NeverDegenerates()
+    public void CircularWheel_MaxSlicesAndMaxAngularGap_NeverDegenerates()
     {
         var config = new LayoutConfig
         {
-            Mode = LayoutMode.RadialWheel,
-            ItemShape = ItemShape.Sector,
+            Mode = LayoutMode.CircularWheel,
             OuterRadiusDip = 200,
             InnerRadiusDip = 50,
             AngularGapDeg = 14.0
@@ -121,235 +147,95 @@ public sealed class ParametricLayoutEngineTests
         }
     }
 
-    [Theory]
-    [InlineData(ItemShape.Circle)]
-    [InlineData(ItemShape.RoundedSquare)]
-    [InlineData(ItemShape.Hexagon)]
-    [InlineData(ItemShape.Pill)]
-    public void RadialWheel_DetachedShapes_ExpandRadiusToPreventOverlapAtTwelveLargeNodes(ItemShape shape)
+    [Fact]
+    public void CircularWheel_ClampsParametersToV4Contracts()
     {
         var config = new LayoutConfig
         {
-            Mode = LayoutMode.RadialWheel,
-            ItemShape = shape,
+            Mode = LayoutMode.CircularWheel,
             OuterRadiusDip = 120,
-            InnerRadiusDip = 48,
-            NodeSizeDip = 104,
-            ItemGapDip = 24
+            InnerRadiusDip = 96, // Should clamp to outer - 32 = 88
+            AngularGapDeg = 30,
+            CornerRadiusDip = 30,
+            StartAngleOffsetDeg = 270 // Should clamp to 180
         };
 
-        var layout = _engine.ComputeLayout(12, config);
+        var layout = _engine.ComputeLayout(6, config);
 
-        Assert.True(layout.EffectiveOuterRadiusDip > config.OuterRadiusDip);
-        AssertDetachedSlicesDoNotOverlap(layout.Slices, itemGapDip: 24);
+        Assert.Equal(120, layout.EffectiveOuterRadiusDip, 4);
+        Assert.Equal(88, layout.EffectiveInnerRadiusDip, 4);
+        Assert.Equal(88, layout.Hub.RadiusDip, 4);
+        Assert.All(layout.Slices, s =>
+        {
+            Assert.True(s.CornerRadiusDip <= (120 - 88) * 0.5 + 1e-6);
+            Assert.True(s.EndAngleDeg - s.StartAngleDeg >= 360.0 / 6.0 - 14.0 - 1e-6);
+        });
+        Assert.Equal(180.0 + 30.0, layout.Slices[0].MidAngleDeg, 4);
     }
 
     [Fact]
-    public void HexagonAndPill_HaveExpectedShapeProperties()
+    public void CircularWheel_HubButtons_StayStrictlyInsideCircleAndNeverOverlap()
     {
-        var hexLayout = _engine.ComputeLayout(6, new LayoutConfig
+        foreach (var inner in new[] { 36.0, 52.0, 96.0 })
         {
-            Mode = LayoutMode.RadialWheel,
-            ItemShape = ItemShape.Hexagon,
-            NodeSizeDip = 64
-        });
+            var layout = _engine.ComputeLayout(8, new LayoutConfig
+            {
+                Mode = LayoutMode.CircularWheel,
+                OuterRadiusDip = 190,
+                InnerRadiusDip = inner
+            });
 
-        foreach (var slice in hexLayout.Slices)
-        {
-            Assert.Equal(6, slice.PolygonVertices.Count);
-            Assert.True(slice.Bounds.Width > 0);
-            Assert.True(slice.Bounds.Height > 0);
-        }
+            var hub = layout.Hub;
+            Assert.True(hub.IsCircular);
+            Assert.False(RectsOverlap(hub.BackButtonBounds, hub.SearchButtonBounds));
+            Assert.False(RectsOverlap(hub.SearchButtonBounds, hub.SettingsButtonBounds));
+            Assert.False(RectsOverlap(hub.BackButtonBounds, hub.SettingsButtonBounds));
 
-        var pillLayout = _engine.ComputeLayout(6, new LayoutConfig
-        {
-            Mode = LayoutMode.RadialWheel,
-            ItemShape = ItemShape.Pill,
-            NodeSizeDip = 64
-        });
+            foreach (var btn in new[] { hub.BackButtonBounds, hub.SearchButtonBounds, hub.SettingsButtonBounds })
+            {
+                AssertRectInsideCircle(btn, hub.Center, hub.RadiusDip);
+            }
 
-        foreach (var slice in pillLayout.Slices)
-        {
-            Assert.Equal(64 * 1.45, slice.WidthDip, 3);
-            Assert.Equal(64 * 0.72, slice.HeightDip, 3);
-            Assert.True(slice.WidthDip > slice.HeightDip);
-            Assert.Equal(slice.HeightDip * 0.5, slice.CornerRadiusDip, 3);
-        }
-    }
-
-    [Theory]
-    [InlineData(EdgeSide.Left, 90.0)]
-    [InlineData(EdgeSide.Right, 270.0)]
-    [InlineData(EdgeSide.Bottom, 0.0)]
-    [InlineData(EdgeSide.Top, 180.0)]
-    public void EdgeArc_AllFourSides_FanInwardAndProduceCompactCanvas(EdgeSide side, double expectedCenterAngle)
-    {
-        var arcConfig = new LayoutConfig
-        {
-            Mode = LayoutMode.EdgeArc,
-            ItemShape = ItemShape.Sector,
-            EdgeSide = side,
-            OuterRadiusDip = 220,
-            InnerRadiusDip = 56,
-            ArcSweepDeg = 160
-        };
-
-        var arcLayout = _engine.ComputeLayout(6, arcConfig);
-        var wheelLayout = _engine.ComputeLayout(6, new LayoutConfig
-        {
-            Mode = LayoutMode.RadialWheel,
-            ItemShape = ItemShape.Sector,
-            OuterRadiusDip = 220,
-            InnerRadiusDip = 56
-        });
-
-        var avgMid = arcLayout.Slices.Average(s => s.MidAngleDeg);
-        Assert.Equal(expectedCenterAngle, avgMid, 3);
-
-        if (side is EdgeSide.Left or EdgeSide.Right)
-        {
-            Assert.True(arcLayout.CanvasSize.Width < wheelLayout.CanvasSize.Width);
-        }
-        else
-        {
-            Assert.True(arcLayout.CanvasSize.Height < wheelLayout.CanvasSize.Height);
+            // Left-to-right ordering: Back < Search < Settings
+            Assert.True(hub.BackButtonBounds.Right <= hub.SearchButtonBounds.X);
+            Assert.True(hub.SearchButtonBounds.Right <= hub.SettingsButtonBounds.X);
         }
     }
 
     [Fact]
-    public void EdgeBar_SectorMapsToRoundedSquare_AndBuildsRectangularHubWithCompactPitch()
+    public void CircularWheel_HitTest_DistinguishesAllThreeButtonsHubGapsAndSectors()
     {
-        var bottomConfig = new LayoutConfig
+        var layout = _engine.ComputeLayout(8, new LayoutConfig
         {
-            Mode = LayoutMode.EdgeBar,
-            ItemShape = ItemShape.Sector,
-            EdgeSide = EdgeSide.Bottom,
-            NodeSizeDip = 64,
-            ItemGapDip = 12,
-            CornerRadiusDip = 15
-        };
-
-        var bottomLayout = _engine.ComputeLayout(6, bottomConfig);
-
-        Assert.Equal(ItemShape.Sector, bottomLayout.RequestedShape);
-        Assert.Equal(ItemShape.RoundedSquare, bottomLayout.EffectiveShape);
-        Assert.False(bottomLayout.Hub.IsCircular);
-        Assert.True(bottomLayout.Hub.Bounds.Contains(new PointDip(bottomLayout.Hub.BackButtonBounds.CenterX, bottomLayout.Hub.BackButtonBounds.CenterY)));
-        Assert.True(bottomLayout.Hub.Bounds.Contains(new PointDip(bottomLayout.Hub.SettingsButtonBounds.CenterX, bottomLayout.Hub.SettingsButtonBounds.CenterY)));
-
-        for (var i = 1; i < bottomLayout.Slices.Count; i++)
-        {
-            Assert.Equal(bottomLayout.Slices[0].Center.Y, bottomLayout.Slices[i].Center.Y, 4);
-            var pitchX = bottomLayout.Slices[i].Center.X - bottomLayout.Slices[i - 1].Center.X;
-            Assert.Equal(64 + 12, pitchX, 4);
-            Assert.Equal(15, bottomLayout.Slices[i].CornerRadiusDip, 4);
-        }
-
-        var rightConfig = bottomConfig.Clone();
-        rightConfig.EdgeSide = EdgeSide.Right;
-        rightConfig.ItemShape = ItemShape.Hexagon;
-        var rightLayout = _engine.ComputeLayout(5, rightConfig);
-
-        Assert.Equal(ItemShape.Hexagon, rightLayout.EffectiveShape);
-        for (var i = 1; i < rightLayout.Slices.Count; i++)
-        {
-            Assert.Equal(rightLayout.Slices[0].Center.X, rightLayout.Slices[i].Center.X, 4);
-            var pitchY = rightLayout.Slices[i].Center.Y - rightLayout.Slices[i - 1].Center.Y;
-            Assert.Equal(rightLayout.Slices[0].HeightDip + 12, pitchY, 4);
-        }
-    }
-
-    [Fact]
-    public void HitTest_ExactGeometry_DistinguishesButtonsHubGapsAndAllShapes()
-    {
-        var sectorLayout = _engine.ComputeLayout(8, new LayoutConfig
-        {
-            Mode = LayoutMode.RadialWheel,
-            ItemShape = ItemShape.Sector,
+            Mode = LayoutMode.CircularWheel,
             OuterRadiusDip = 188,
-            InnerRadiusDip = 50,
+            InnerRadiusDip = 52,
             AngularGapDeg = 6.0,
             StartAngleOffsetDeg = -22.5 // Slot 0 spans across 0 deg (North)
         });
 
-        // Buttons inside hub take precedence over CenterHub
-        var backCenter = new PointDip(sectorLayout.Hub.BackButtonBounds.CenterX, sectorLayout.Hub.BackButtonBounds.CenterY);
-        var settingsCenter = new PointDip(sectorLayout.Hub.SettingsButtonBounds.CenterX, sectorLayout.Hub.SettingsButtonBounds.CenterY);
-        Assert.Equal(new HitTestResult(HitRegionKind.BackButton, -1), sectorLayout.HitTest(backCenter));
-        Assert.Equal(new HitTestResult(HitRegionKind.SettingsButton, -1), sectorLayout.HitTest(settingsCenter));
+        Assert.Equal(new HitTestResult(HitRegionKind.BackButton, -1), layout.HitTest(RectCenter(layout.Hub.BackButtonBounds)));
+        Assert.Equal(new HitTestResult(HitRegionKind.SearchButton, -1), layout.HitTest(RectCenter(layout.Hub.SearchButtonBounds)));
+        Assert.Equal(new HitTestResult(HitRegionKind.SettingsButton, -1), layout.HitTest(RectCenter(layout.Hub.SettingsButtonBounds)));
+        Assert.Equal(new HitTestResult(HitRegionKind.CenterHub, -1), layout.HitTest(layout.Origin));
 
-        // Origin hits CenterHub
-        Assert.Equal(new HitTestResult(HitRegionKind.CenterHub, -1), sectorLayout.HitTest(sectorLayout.Origin));
+        var northHit = new PointDip(layout.Origin.X, layout.Origin.Y - 110);
+        Assert.Equal(new HitTestResult(HitRegionKind.Slice, 0), layout.HitTest(northHit));
 
-        // Slot 0 crosses 0 deg (North)
-        var northHit = new PointDip(sectorLayout.Origin.X, sectorLayout.Origin.Y - 110);
-        Assert.Equal(new HitTestResult(HitRegionKind.Slice, 0), sectorLayout.HitTest(northHit));
-
-        // Gap between Slot 0 and Slot 1 is at 22.5 deg
         var gapRad = 22.5 * Math.PI / 180.0;
         var gapPoint = new PointDip(
-            sectorLayout.Origin.X + (110 * Math.Sin(gapRad)),
-            sectorLayout.Origin.Y - (110 * Math.Cos(gapRad)));
-        Assert.Equal(HitTestResult.None, sectorLayout.HitTest(gapPoint));
+            layout.Origin.X + (110 * Math.Sin(gapRad)),
+            layout.Origin.Y - (110 * Math.Cos(gapRad)));
+        Assert.Equal(HitTestResult.None, layout.HitTest(gapPoint));
 
-        // Outside outer radius is None
-        Assert.Equal(HitTestResult.None, sectorLayout.HitTest(new PointDip(sectorLayout.Origin.X, sectorLayout.Origin.Y - 200)));
-
-        // Circle corner exclusion
-        var circleLayout = _engine.ComputeLayout(4, new LayoutConfig
-        {
-            Mode = LayoutMode.RadialWheel,
-            ItemShape = ItemShape.Circle,
-            NodeSizeDip = 64
-        });
-        var cSlice = circleLayout.Slices[0];
-        Assert.Equal(new HitTestResult(HitRegionKind.Slice, 0), circleLayout.HitTest(cSlice.Center));
-        Assert.Equal(HitTestResult.None, circleLayout.HitTest(new PointDip(cSlice.Bounds.X + 1, cSlice.Bounds.Y + 1)));
-
-        // RoundedSquare corner exclusion
-        var roundedLayout = _engine.ComputeLayout(4, new LayoutConfig
-        {
-            Mode = LayoutMode.EdgeBar,
-            ItemShape = ItemShape.RoundedSquare,
-            NodeSizeDip = 64,
-            CornerRadiusDip = 20
-        });
-        var rSlice = roundedLayout.Slices[0];
-        Assert.Equal(new HitTestResult(HitRegionKind.Slice, 0), roundedLayout.HitTest(rSlice.Center));
-        Assert.Equal(HitTestResult.None, roundedLayout.HitTest(new PointDip(rSlice.Bounds.X + 1, rSlice.Bounds.Y + 1)));
-
-        // Pill hit and corner exclusion
-        var pillLayout = _engine.ComputeLayout(4, new LayoutConfig
-        {
-            Mode = LayoutMode.EdgeBar,
-            ItemShape = ItemShape.Pill,
-            NodeSizeDip = 64
-        });
-        var pSlice = pillLayout.Slices[0];
-        Assert.Equal(new HitTestResult(HitRegionKind.Slice, 0), pillLayout.HitTest(pSlice.Center));
-        Assert.Equal(HitTestResult.None, pillLayout.HitTest(new PointDip(pSlice.Bounds.X + 1, pSlice.Bounds.Y + 1)));
-
-        // Hexagon hit & vertex & corner exclusion
-        var hexLayout = _engine.ComputeLayout(4, new LayoutConfig
-        {
-            Mode = LayoutMode.EdgeBar,
-            ItemShape = ItemShape.Hexagon,
-            NodeSizeDip = 64
-        });
-        var hSlice = hexLayout.Slices[0];
-        Assert.Equal(new HitTestResult(HitRegionKind.Slice, 0), hexLayout.HitTest(hSlice.Center));
-        Assert.Equal(new HitTestResult(HitRegionKind.Slice, 0), hexLayout.HitTest(hSlice.PolygonVertices[0]));
-        Assert.Equal(HitTestResult.None, hexLayout.HitTest(new PointDip(hSlice.Bounds.X + 0.5, hSlice.Bounds.Y + 0.5)));
-
-        // EdgeBar rectangular Hub hit
-        Assert.Equal(new HitTestResult(HitRegionKind.CenterHub, -1), hexLayout.HitTest(hexLayout.Hub.Center));
+        Assert.Equal(HitTestResult.None, layout.HitTest(new PointDip(layout.Origin.X, layout.Origin.Y - 200)));
     }
 
     [Theory]
     [InlineData(96u, 0, 0)]
     [InlineData(120u, 1920, 0)]
     [InlineData(144u, -1920, 0)]
-    public void ComputeWindowPlacement_MixedDpiAndNegativeXMonitor_ClampsAtCursorAndWarpsToOrigin(
+    public void ComputeWindowPlacement_MixedDpiAndNegativeXMonitor_ClampsAtCursorAndCenters(
         uint dpi,
         int monitorLeftPx,
         int monitorTopPx)
@@ -363,85 +249,35 @@ public sealed class ParametricLayoutEngineTests
             dpi,
             dpi);
 
-        var layoutConfig = new LayoutConfig { Mode = LayoutMode.RadialWheel, ItemShape = ItemShape.Sector, OuterRadiusDip = 188 };
-        var displayConfig = new DisplayConfig { Placement = OverlayPlacement.AtCursor };
-        var layout = _engine.ComputeLayout(8, layoutConfig);
-
-        // Cursor near top-left corner of the monitor -> EdgeClamp should keep window strictly inside WorkAreaDip
-        var nearCornerCursor = new PointPx(monitorLeftPx + 10, monitorTopPx + 10);
-        var clamped = _engine.ComputeWindowPlacement(layout, layoutConfig, displayConfig, monitor, nearCornerCursor);
-
-        Assert.True(clamped.LocalWindowRectDip.X >= monitor.WorkAreaDip.X - 1e-6);
-        Assert.True(clamped.LocalWindowRectDip.Y >= monitor.WorkAreaDip.Y - 1e-6);
-        Assert.True(clamped.LocalWindowRectDip.Right <= monitor.WorkAreaDip.Right + 1e-6);
-        Assert.True(clamped.LocalWindowRectDip.Bottom <= monitor.WorkAreaDip.Bottom + 1e-6);
-        Assert.True(clamped.PhysicalWindowRectPx.Left >= monitor.WorkAreaPx.Left);
-        Assert.True(clamped.PhysicalWindowRectPx.Top >= monitor.WorkAreaPx.Top);
-
-        // Cursor near center of monitor -> Origin lands at cursor in physical pixels
-        var centerCursor = new PointPx(monitorLeftPx + 960, monitorTopPx + 500);
-        var centered = _engine.ComputeWindowPlacement(layout, layoutConfig, displayConfig, monitor, centerCursor);
-        Assert.InRange(Math.Abs(centered.WarpCursorTargetPx.X - centerCursor.X), 0, 1);
-        Assert.InRange(Math.Abs(centered.WarpCursorTargetPx.Y - centerCursor.Y), 0, 1);
-    }
-
-    [Theory]
-    [InlineData(EdgeSide.Left, EdgeAlignment.FollowCursor)]
-    [InlineData(EdgeSide.Right, EdgeAlignment.Start)]
-    [InlineData(EdgeSide.Top, EdgeAlignment.End)]
-    [InlineData(EdgeSide.Bottom, EdgeAlignment.Center)]
-    public void ComputeWindowPlacement_EdgeArcAndEdgeBar_AlignAndClampInsideWorkArea(
-        EdgeSide side,
-        EdgeAlignment alignment)
-    {
-        var monitor = new MonitorInfo(
-            @"\\.\DISPLAY1",
-            "Primary",
-            true,
-            new RectPx(0, 0, 2560, 1440),
-            new RectPx(0, 0, 2560, 1392),
-            144,
-            144);
-
-        var layoutConfig = new LayoutConfig
+        foreach (var mode in new[] { LayoutMode.CircularWheel, LayoutMode.AdaptivePolygon })
         {
-            Mode = LayoutMode.EdgeArc,
-            EdgeSide = side,
-            EdgeAlignment = alignment,
-            EdgeOffsetDip = 16,
-            OuterRadiusDip = 180
-        };
-        var layout = _engine.ComputeLayout(6, layoutConfig);
-        var placement = _engine.ComputeWindowPlacement(
-            layout,
-            layoutConfig,
-            new DisplayConfig(),
-            monitor,
-            new PointPx(2400, 1300));
+            var layoutConfig = new LayoutConfig { Mode = mode, OuterRadiusDip = 190 };
+            var layout = _engine.ComputeLayout(8, layoutConfig);
 
-        var work = monitor.WorkAreaDip;
-        Assert.True(placement.LocalWindowRectDip.X >= work.X - 1e-6);
-        Assert.True(placement.LocalWindowRectDip.Y >= work.Y - 1e-6);
-        Assert.True(placement.LocalWindowRectDip.Right <= work.Right + 1e-6);
-        Assert.True(placement.LocalWindowRectDip.Bottom <= work.Bottom + 1e-6);
+            var atCursorConfig = new DisplayConfig { Placement = OverlayPlacement.AtCursor };
+            var nearCornerCursor = new PointPx(monitorLeftPx + 10, monitorTopPx + 10);
+            var clamped = _engine.ComputeWindowPlacement(layout, layoutConfig, atCursorConfig, monitor, nearCornerCursor);
 
-        if (side == EdgeSide.Left)
-        {
-            Assert.Equal(work.X + 16, placement.LocalWindowRectDip.X, 4);
-        }
-        else if (side == EdgeSide.Right)
-        {
-            Assert.Equal(work.Right - 16, placement.LocalWindowRectDip.Right, 4);
-        }
-        else if (side == EdgeSide.Top)
-        {
-            Assert.Equal(work.Y + 16, placement.LocalWindowRectDip.Y, 4);
-        }
-        else
-        {
-            Assert.Equal(work.Bottom - 16, placement.LocalWindowRectDip.Bottom, 4);
+            Assert.True(clamped.LocalWindowRectDip.X >= monitor.WorkAreaDip.X - 1e-6);
+            Assert.True(clamped.LocalWindowRectDip.Y >= monitor.WorkAreaDip.Y - 1e-6);
+            Assert.True(clamped.LocalWindowRectDip.Right <= monitor.WorkAreaDip.Right + 1e-6);
+            Assert.True(clamped.LocalWindowRectDip.Bottom <= monitor.WorkAreaDip.Bottom + 1e-6);
+            Assert.True(clamped.PhysicalWindowRectPx.Left >= monitor.WorkAreaPx.Left);
+            Assert.True(clamped.PhysicalWindowRectPx.Top >= monitor.WorkAreaPx.Top);
+
+            var centerCursor = new PointPx(monitorLeftPx + 960, monitorTopPx + 500);
+            var placedAtCursor = _engine.ComputeWindowPlacement(layout, layoutConfig, atCursorConfig, monitor, centerCursor);
+            Assert.InRange(Math.Abs(placedAtCursor.WarpCursorTargetPx.X - centerCursor.X), 0, 1);
+            Assert.InRange(Math.Abs(placedAtCursor.WarpCursorTargetPx.Y - centerCursor.Y), 0, 1);
+
+            var centeredConfig = new DisplayConfig { Placement = OverlayPlacement.CenteredOnMonitor };
+            var centered = _engine.ComputeWindowPlacement(layout, layoutConfig, centeredConfig, monitor, nearCornerCursor);
+            Assert.Equal(monitor.WorkAreaDip.CenterX, centered.LocalWindowRectDip.CenterX, 3);
+            Assert.Equal(monitor.WorkAreaDip.CenterY, centered.LocalWindowRectDip.CenterY, 3);
         }
     }
+
+    private static PointDip RectCenter(RectDip rect) => new(rect.CenterX, rect.CenterY);
 
     private static void AssertRectInsideCanvas(RectDip rect, SizeDip canvas)
     {
@@ -451,32 +287,25 @@ public sealed class ParametricLayoutEngineTests
         Assert.True(rect.Bottom <= canvas.Height + 1e-6, $"Rect Bottom {rect.Bottom} > {canvas.Height}");
     }
 
-    private static bool RectsOverlap(RectDip a, RectDip b) =>
-        a.X < b.Right && a.Right > b.X && a.Y < b.Bottom && a.Bottom > b.Y;
-
-    private static void AssertDetachedSlicesDoNotOverlap(IReadOnlyList<SliceGeometry> slices, double itemGapDip)
+    private static void AssertRectInsideCircle(RectDip rect, PointDip center, double radius)
     {
-        for (var i = 0; i < slices.Count; i++)
+        PointDip[] corners =
+        [
+            new(rect.X, rect.Y),
+            new(rect.Right, rect.Y),
+            new(rect.Right, rect.Bottom),
+            new(rect.X, rect.Bottom)
+        ];
+
+        foreach (var c in corners)
         {
-            for (var j = i + 1; j < slices.Count; j++)
-            {
-                var a = slices[i];
-                var b = slices[j];
-                if (a.EffectiveShape is ItemShape.Circle or ItemShape.Hexagon)
-                {
-                    var dx = a.Center.X - b.Center.X;
-                    var dy = a.Center.Y - b.Center.Y;
-                    var dist = Math.Sqrt((dx * dx) + (dy * dy));
-                    var minDist = a.WidthDip + itemGapDip - 0.5;
-                    Assert.True(dist >= minDist, $"Slices {i} & {j} distance {dist} < {minDist}");
-                }
-                else
-                {
-                    var overlapX = a.Bounds.X < b.Bounds.Right + itemGapDip - 0.5 && a.Bounds.Right + itemGapDip - 0.5 > b.Bounds.X;
-                    var overlapY = a.Bounds.Y < b.Bounds.Bottom + itemGapDip - 0.5 && a.Bounds.Bottom + itemGapDip - 0.5 > b.Bounds.Y;
-                    Assert.False(overlapX && overlapY, $"Slices {i} & {j} bounds overlap or violate gap");
-                }
-            }
+            var dx = c.X - center.X;
+            var dy = c.Y - center.Y;
+            var dist = Math.Sqrt((dx * dx) + (dy * dy));
+            Assert.True(dist <= radius + 1e-6, $"Corner ({c.X:F2},{c.Y:F2}) dist {dist:F2} > radius {radius:F2}");
         }
     }
+
+    private static bool RectsOverlap(RectDip a, RectDip b) =>
+        a.X < b.Right && a.Right > b.X && a.Y < b.Bottom && a.Bottom > b.Y;
 }
