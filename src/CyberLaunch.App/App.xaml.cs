@@ -89,7 +89,8 @@ public partial class App : Application
         var isBackground = args.Any(a => string.Equals(a, "--background", StringComparison.OrdinalIgnoreCase));
         var isSmokeCycle = args.Any(a => string.Equals(a, "--smoke-cycle", StringComparison.OrdinalIgnoreCase));
         var captureDir = ParseArgValue(args, "--capture-screenshots");
-        _isAutomationMode = isSmokeCycle || !string.IsNullOrEmpty(captureDir);
+        var demoCaptureDir = ParseArgValue(args, "--demo-screenshots");
+        _isAutomationMode = isSmokeCycle || !string.IsNullOrEmpty(captureDir) || !string.IsNullOrEmpty(demoCaptureDir);
 
         _logger = new FileLogger();
 
@@ -235,7 +236,10 @@ public partial class App : Application
             _trayIconController.ToggleWinHookRequested += (_, _) => ToggleWinKeyHook();
             _trayIconController.ExitRequested += (_, _) => Shutdown(0);
 
-            SyncAutoStartIfChanged(_config.Activation.AutoStartWithWindows);
+            if (!_isAutomationMode)
+            {
+                SyncAutoStartIfChanged(_config.Activation.AutoStartWithWindows);
+            }
 
             startupTimer.Stop();
             _logger.Info(FormattableString.Invariant($"COLD_START_MS={startupTimer.Elapsed.TotalMilliseconds:F2}"));
@@ -247,6 +251,10 @@ public partial class App : Application
             else if (!string.IsNullOrEmpty(captureDir))
             {
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => RunScreenshotCaptureAsync(captureDir));
+            }
+            else if (!string.IsNullOrEmpty(demoCaptureDir))
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => RunDemoScreenshotCaptureAsync(demoCaptureDir));
             }
             else if (!isBackground)
             {
@@ -975,6 +983,221 @@ public partial class App : Application
         }
     }
 
+    private async Task RunDemoScreenshotCaptureAsync(string outputDir)
+    {
+        if (_overlayManager is null || _layoutEngine is null || _monitorService is null || _configStore is null)
+        {
+            Shutdown(1);
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(outputDir);
+            var originalLang = _localizationService?.ConfiguredLanguage ?? "auto";
+            _localizationService?.SetLanguage("en");
+
+            var demoConfig = BuildCleanDemoConfig();
+
+            // 1. CircularWheel (6 slices)
+            await CaptureWheelSampleAsync(
+                demoConfig,
+                LayoutMode.CircularWheel,
+                sliceCount: 6,
+                cornerRadius: 10,
+                themePresetIndex: 0,
+                Path.Combine(outputDir, "overlay-circular-6.png"));
+
+            // 2. AdaptivePolygon showcases (4 = 2x2 Square, 6 = Hexagonal Honeycomb, 8 = 3x3 Square Grid)
+            await CaptureWheelSampleAsync(
+                demoConfig,
+                LayoutMode.AdaptivePolygon,
+                sliceCount: 4,
+                cornerRadius: 8,
+                themePresetIndex: 0,
+                Path.Combine(outputDir, "overlay-poly-4.png"));
+
+            await CaptureWheelSampleAsync(
+                demoConfig,
+                LayoutMode.AdaptivePolygon,
+                sliceCount: 6,
+                cornerRadius: 4,
+                themePresetIndex: 0,
+                Path.Combine(outputDir, "overlay-poly-6.png"));
+
+            await CaptureWheelSampleAsync(
+                demoConfig,
+                LayoutMode.AdaptivePolygon,
+                sliceCount: 8,
+                cornerRadius: 8,
+                themePresetIndex: 1,
+                Path.Combine(outputDir, "overlay-poly-8.png"));
+
+            // 3. SearchWindow (clean synthetic apps + wheel + system command matches)
+            if (_shellLauncher is not null && _searchIconCache is not null && _windowPositioner is not null)
+            {
+                var searchCfg = demoConfig.DeepClone();
+                searchCfg.Display.DisableAllAnimations = true;
+                searchCfg.Theme = BuiltInPresets.ThemePresets[0].Theme.Clone();
+                var demoEngine = new HybridSearchEngine(
+                    new DemoInstalledAppsProvider(),
+                    [],
+                    _localizationService);
+                using var demoSearchManager = new SearchManager(
+                    searchCfg,
+                    demoEngine,
+                    _shellLauncher,
+                    _monitorService,
+                    _windowPositioner,
+                    _searchIconCache,
+                    _logger,
+                    Dispatcher);
+
+                demoSearchManager.Show();
+                await Task.Delay(180);
+
+                var searchWin = Windows.OfType<SearchWindow>().FirstOrDefault(w => w.IsVisible);
+                if (searchWin is not null && searchWin.DataContext is SearchViewModel svm)
+                {
+                    svm.Query = "ter";
+                    for (var wait = 0; wait < 20 && svm.Results.Count == 0; wait++)
+                    {
+                        await Task.Delay(50);
+                    }
+
+                    await Task.Delay(120);
+                    CaptureWpfWindowWithBackdrop(searchWin, Path.Combine(outputDir, "search-apps.png"));
+                }
+
+                demoSearchManager.Hide();
+                await Task.Delay(80);
+            }
+
+            // 4. Cyber Launch Studio (Wheel & Layout tabs in English)
+            var studioConfig = demoConfig.DeepClone();
+            studioConfig.Display.DisableAllAnimations = true;
+            studioConfig.Layout.Mode = LayoutMode.AdaptivePolygon;
+            studioConfig.Layout.CornerRadiusDip = 8;
+            studioConfig.Layout.ItemGapDip = 8;
+            studioConfig.RootMenu = new MenuNode
+            {
+                Title = "Main",
+                Slices = demoConfig.RootMenu.Slices.Take(6).Select(s => s.Clone()).ToList()
+            };
+
+            var vm = new SettingsViewModel(
+                studioConfig,
+                _layoutEngine,
+                _monitorService,
+                _configStore,
+                _overlayManager.IconResolver,
+                taskbarAppsDiscovery: _taskbarAppsDiscovery,
+                localization: _localizationService,
+                sliceValidator: _sliceTargetValidator,
+                portabilityService: _portabilityService,
+                getHotkeyStatuses: () => [new HotkeyRegistrationResult("Alt+Q", true)],
+                windowPositioner: _windowPositioner,
+                logFilePath: null,
+                getSearchHotkeyStatuses: () => [new HotkeyRegistrationResult("Alt+Space", true)],
+                isEverythingAvailable: () => true);
+
+            var settingsWin = new SettingsWindow(vm);
+            settingsWin.Show();
+
+            vm.ActiveTabIndex = 0;
+            await Task.Delay(240);
+            CaptureWindowContent(settingsWin, Path.Combine(outputDir, "studio-wheel.png"));
+
+            vm.ActiveTabIndex = 1;
+            await Task.Delay(240);
+            CaptureWindowContent(settingsWin, Path.Combine(outputDir, "studio-layout.png"));
+
+            settingsWin.Close();
+            _localizationService?.SetLanguage(originalLang);
+            _logger?.Info($"DEMO_SCREENSHOTS_CAPTURED dir={outputDir}");
+            Shutdown(0);
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("Demo screenshot capture failed.", ex);
+            Shutdown(1);
+        }
+    }
+
+    private static AppConfig BuildCleanDemoConfig()
+    {
+        var systemChildren = new List<SliceItem>
+        {
+            new() { Id = "demo-sys-lock", Label = "Lock", ActionType = ActionType.SystemCommand, Target = nameof(SystemCommandKind.Lock), VectorIconKey = "shield" },
+            new() { Id = "demo-sys-sleep", Label = "Sleep", ActionType = ActionType.SystemCommand, Target = nameof(SystemCommandKind.Sleep), VectorIconKey = "system" },
+            new() { Id = "demo-sys-task", Label = "Task Manager", ActionType = ActionType.SystemCommand, Target = nameof(SystemCommandKind.TaskManager), VectorIconKey = "tools" },
+            new() { Id = "demo-sys-settings", Label = "Windows Settings", ActionType = ActionType.SystemCommand, Target = nameof(SystemCommandKind.OpenWindowsSettings), VectorIconKey = "system" },
+            new() { Id = "demo-sys-run", Label = "Run Dialog", ActionType = ActionType.SystemCommand, Target = nameof(SystemCommandKind.RunDialog), VectorIconKey = "terminal" },
+            new() { Id = "demo-sys-explorer", Label = "Restart Explorer", ActionType = ActionType.SystemCommand, Target = nameof(SystemCommandKind.RestartExplorer), VectorIconKey = "folder" }
+        };
+
+        var rootSlices = new List<SliceItem>
+        {
+            new() { Id = "demo-1", Label = "Browser", ActionType = ActionType.OpenUrl, Target = "https://github.com/msbluesnow/CyberLaunch", VectorIconKey = "browsers", AccentOverride = "#00E5FF" },
+            new() { Id = "demo-2", Label = "Files", ActionType = ActionType.OpenFolder, Target = @"C:\Windows", VectorIconKey = "folder", AccentOverride = "#38BDF8" },
+            new() { Id = "demo-3", Label = "Terminal", ActionType = ActionType.LaunchApp, Target = "cmd.exe", VectorIconKey = "terminal", AccentOverride = "#34D399" },
+            new() { Id = "demo-4", Label = "Code", ActionType = ActionType.LaunchApp, Target = "notepad.exe", VectorIconKey = "code", AccentOverride = "#C084FC" },
+            new() { Id = "demo-5", Label = "System", ActionType = ActionType.Submenu, VectorIconKey = "system", AccentOverride = "#F59E0B", Children = systemChildren },
+            new() { Id = "demo-6", Label = "Tools", ActionType = ActionType.Submenu, VectorIconKey = "tools", AccentOverride = "#FB7185", Children = [] },
+            new() { Id = "demo-7", Label = "Work", ActionType = ActionType.Submenu, VectorIconKey = "work", Children = [] },
+            new() { Id = "demo-8", Label = "Media", ActionType = ActionType.Submenu, VectorIconKey = "media", Children = [] },
+            new() { Id = "demo-9", Label = "Games", ActionType = ActionType.Submenu, VectorIconKey = "games", Children = [] },
+            new() { Id = "demo-10", Label = "Chat", ActionType = ActionType.Submenu, VectorIconKey = "chat", Children = [] },
+            new() { Id = "demo-11", Label = "Security", ActionType = ActionType.Submenu, VectorIconKey = "shield", Children = [] },
+            new() { Id = "demo-12", Label = "Favorites", ActionType = ActionType.Submenu, VectorIconKey = "star", Children = [] }
+        };
+
+        return new AppConfig
+        {
+            SchemaVersion = ConfigValidator.CurrentSchemaVersion,
+            UiLanguage = "en",
+            Activation = new ActivationConfig
+            {
+                InterceptWinKey = true,
+                CustomHotkeys = ["Alt+Q"],
+                MouseSideButton = MouseSideButton.None,
+                SelectionMode = SelectionMode.HoverClick,
+                DismissOnDeactivate = true
+            },
+            Search = new SearchConfig
+            {
+                Enabled = true,
+                Hotkeys = ["Alt+Space"],
+                FileSearchPrefix = "/",
+                UseEverythingIpc = true,
+                UseWindowsSearchFallback = true,
+                MaxResults = 6
+            },
+            Display = new DisplayConfig
+            {
+                MonitorMode = MonitorMode.CursorMonitor,
+                Placement = OverlayPlacement.CenteredOnMonitor,
+                DisableAllAnimations = true
+            },
+            Layout = new LayoutConfig
+            {
+                Mode = LayoutMode.AdaptivePolygon,
+                OuterRadiusDip = 204,
+                InnerRadiusDip = 54,
+                ItemGapDip = 8,
+                AngularGapDeg = 4.0,
+                CornerRadiusDip = 8,
+                ActivePresetName = "Adaptive Cyber Poly"
+            },
+            Theme = BuiltInPresets.ThemePresets[0].Theme.Clone(),
+            RootMenu = new MenuNode
+            {
+                Title = "Main",
+                Slices = rootSlices
+            }
+        };
+    }
+
     private async Task CaptureWheelSampleAsync(
         AppConfig baseConfig,
         LayoutMode mode,
@@ -1168,6 +1391,55 @@ public partial class App : Application
         encoder.Frames.Add(BitmapFrame.Create(finalRtb));
         using var fs = File.Create(filePath);
         encoder.Save(fs);
+    }
+
+    private sealed class DemoInstalledAppsProvider : IInstalledAppsProvider
+    {
+        public IReadOnlyList<SearchResultItem> GetInstalledApps(bool forceRefresh = false) =>
+        [
+            new("demo-app-wt", "Windows Terminal", @"C:\Windows\System32\cmd.exe", SearchResultKind.InstalledApp, ActionType.LaunchApp, "wt.exe", VectorIconKey: "terminal", CanPinToWheel: true, CanRunAsAdmin: true),
+            new("demo-app-ps", "PowerShell", @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", SearchResultKind.InstalledApp, ActionType.LaunchApp, "powershell.exe", VectorIconKey: "terminal", CanPinToWheel: true, CanRunAsAdmin: true),
+            new("demo-app-termpad", "Text Editor", @"C:\Windows\System32\notepad.exe", SearchResultKind.InstalledApp, ActionType.LaunchApp, "notepad.exe", VectorIconKey: "code", CanPinToWheel: true, CanRunAsAdmin: true),
+            new("demo-app-calc", "Calculator", @"C:\Windows\System32\calc.exe", SearchResultKind.InstalledApp, ActionType.LaunchApp, "calc.exe", VectorIconKey: "tools", CanPinToWheel: true)
+        ];
+    }
+
+    private static void CaptureWindowContent(Window window, string filePath)
+    {
+        if (window.Content is FrameworkElement content)
+        {
+            window.UpdateLayout();
+            content.UpdateLayout();
+            var dpi = VisualTreeHelper.GetDpi(window);
+            var widthDip = Math.Max(1.0, content.ActualWidth);
+            var heightDip = Math.Max(1.0, content.ActualHeight);
+            var width = Math.Max(1, (int)Math.Ceiling(widthDip * dpi.DpiScaleX));
+            var height = Math.Max(1, (int)Math.Ceiling(heightDip * dpi.DpiScaleY));
+
+            var contentRtb = new RenderTargetBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            contentRtb.Render(content);
+
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(
+                    window.Background ?? new SolidColorBrush(Color.FromRgb(11, 16, 27)),
+                    null,
+                    new Rect(0, 0, widthDip, heightDip));
+                dc.DrawImage(contentRtb, new Rect(0, 0, widthDip, heightDip));
+            }
+
+            var finalRtb = new RenderTargetBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            finalRtb.Render(dv);
+
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(finalRtb));
+            using var fs = File.Create(filePath);
+            encoder.Save(fs);
+            return;
+        }
+
+        CaptureWpfWindow(window, filePath);
     }
 
     private static void CaptureWpfWindow(Window window, string filePath)

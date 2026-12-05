@@ -34,6 +34,10 @@
     <Authors>Cyber Launch Contributors</Authors>
     <Description>Lightweight radial pie-menu launcher for Windows 11</Description>
     <Copyright>Copyright (c) 2026 Cyber Launch Contributors</Copyright>
+    <RepositoryUrl>https://github.com/msbluesnow/CyberLaunch</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/msbluesnow/CyberLaunch</PackageProjectUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
 

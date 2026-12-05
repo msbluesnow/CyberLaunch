@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Semantic version to build and release (e.g. 1.1.0)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Resolve version and check existing release assets
+        id: meta
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          $raw = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) { $env:INPUT_VERSION.Trim() } else { $env:REF_NAME.Trim() }
+          $version = $raw -replace '^v', ''
+          $tag = "v$version"
+
+          if ($version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') {
+            Write-Error "Resolved version '$version' is not a valid numeric semantic version."
+            exit 1
+          }
+
+          $skip = 'false'
+          if ($env:EVENT_NAME -eq 'push') {
+            $assetCountText = & gh release view $tag --repo "${{ github.repository }}" --json assets --jq '.assets | length' 2>$null
+            if ($LASTEXITCODE -eq 0 -and [int]$assetCountText -ge 2) {
+              Write-Host "Release $tag already has $assetCountText attached assets; skipping duplicate build/upload."
+              $skip = 'true'
+            }
+          }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "skip=$skip" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout repository
+        if: steps.meta.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8 SDK
+        if: steps.meta.outputs.skip != 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build release packages (MSI + Portable ZIP + SHA256SUMS)
+        if: steps.meta.outputs.skip != 'true'
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version "${{ steps.meta.outputs.version }}"
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.skip != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Cyber Launch ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            artifacts/release/CyberLaunch-*-win-x64.msi
+            artifacts/release/CyberLaunch-*-win-x64-portable.zip
+            artifacts/release/SHA256SUMS.txt

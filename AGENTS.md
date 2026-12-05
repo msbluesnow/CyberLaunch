@@ -6,7 +6,7 @@
 - Multi-monitor modes: active cursor monitor (default), pinned monitor chosen by the user, or mirrored across all connected monitors simultaneously.
 - Optional module: customizable edge-docked taskbar (`AppBar`) with pinned apps, running windows, clock, and quick launcher trigger.
 
-Read `docs/SPEC.md`, `docs/ARCHITECTURE.md`, and `docs/SWARM_PLAYBOOK.md` before planning or writing code.
+Read `docs/SPEC.md` and `docs/ARCHITECTURE.md` before planning or writing code.
 
 ## 2. Target Environment & Toolchains
 - **OS & Shell**: Windows 11 x64 (`AMD64`). Terminal commands run in **Windows PowerShell 5.1** (do NOT use `&&` or `||`; use `;` and check `$LASTEXITCODE`; use PowerShell cmdlets instead of POSIX utilities).

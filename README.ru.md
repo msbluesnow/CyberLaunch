@@ -1,15 +1,74 @@
-# Cyber Launch
+<p align="center">
+  <img src="assets/branding/cyberlaunch-logo.svg" width="128" height="128" alt="Cyber Launch Logo">
+</p>
 
-[![Версия: 1.1.0](https://img.shields.io/badge/Version-1.1.0-00E5FF.svg)](#установка)
-[![Лицензия: MIT](https://img.shields.io/badge/License-MIT-00E5FF.svg)](LICENSE)
-[![Платформа: Windows 11 x64](https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4.svg)](#установка)
-[![Среда: Self-Contained .NET 8](https://img.shields.io/badge/.NET%208-Self--Contained-512BD4.svg)](#сборка-из-исходников)
+<h1 align="center">Cyber Launch</h1>
 
-**[English version (README.md)](README.md)**
+<p align="center">
+  <a href="https://github.com/msbluesnow/CyberLaunch/releases/latest">
+    <img src="https://img.shields.io/github/v/release/msbluesnow/CyberLaunch?color=00E5FF&label=Release" alt="Последний релиз">
+  </a>
+  <a href="https://github.com/msbluesnow/CyberLaunch/releases">
+    <img src="https://img.shields.io/github/downloads/msbluesnow/CyberLaunch/total?color=0078D4&label=Downloads" alt="Загрузки">
+  </a>
+  <a href="https://github.com/msbluesnow/CyberLaunch/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/msbluesnow/CyberLaunch/ci.yml?label=CI" alt="Статус CI">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-00E5FF.svg" alt="Лицензия: MIT">
+  </a>
+  <a href="#установка">
+    <img src="https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4.svg" alt="Платформа: Windows 11 x64">
+  </a>
+  <a href="#сборка-из-исходников">
+    <img src="https://img.shields.io/badge/.NET%208-Self--Contained-512BD4.svg" alt="Среда: Self-Contained .NET 8">
+  </a>
+</p>
+
+<p align="center">
+  <strong><a href="README.md">English version (README.md)</a></strong>
+</p>
 
 **Cyber Launch** — лёгкий open-source радиальный лаунчер (pie-menu) и гибридная панель быстрого поиска для **Windows 11**, созданный для мгновенного отклика, адаптивной геометрии раскладок, точной работы на нескольких мониторах со смешанным DPI и **нулевой нагрузки на CPU/GPU в простое**.
 
 Приложение работает **на 100% локально** с читаемым JSON-конфигом в `%LOCALAPPDATA%\CyberLaunch\` — без телеметрии, облачных сервисов и скрытых фоновых процессов.
+
+---
+
+## Галерея интерфейса
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/overlay-circular-6.png" alt="Круг с долями (6 слотов)" width="100%"><br>
+      <sub><b>Круг с долями</b> — классическое радиальное меню с акцентами слотов</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/overlay-poly-6.png" alt="Адаптивный N-угольник (гексагональная сота)" width="100%"><br>
+      <sub><b>Адаптивный N-угольник (6 слотов)</b> — гексагональная сота с шестиугольным хабом</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/overlay-poly-8.png" alt="Адаптивный N-угольник (сетка 3×3)" width="100%"><br>
+      <sub><b>Адаптивный N-угольник (8 слотов)</b> — квадратная сетка 3×3 в теме Neon Violet</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/search-apps.png" alt="Гибридный быстрый поиск" width="100%"><br>
+      <sub><b>Гибридный быстрый поиск</b> — программы, слоты, команды и Everything IPC</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/studio-wheel.png" alt="Cyber Launch Studio — Колесо" width="100%"><br>
+      <sub><b>Cyber Launch Studio (Колесо)</b> — живое превью, drag &amp; drop, импорт с панели задач</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/studio-layout.png" alt="Cyber Launch Studio — Раскладка" width="100%"><br>
+      <sub><b>Cyber Launch Studio (Раскладка)</b> — 2-режимная адаптивная геометрия и отступы</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -84,14 +143,14 @@
 Оба варианта поставки полностью **автономны для Windows 11 x64** — среда выполнения `.NET 8 Windows Desktop` уже включена внутрь, ничего дополнительно скачивать не нужно.
 
 ### Вариант 1: Нативный установщик Windows (`.msi`) — рекомендуется
-1. Скачайте `CyberLaunch-1.1.0-win-x64.msi` со страницы релизов.
+1. Скачайте `CyberLaunch-1.1.0-win-x64.msi` со страницы **[последнего релиза на GitHub](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
 2. Запустите `.msi` и пройдите мастер установки.
    - **Установка для текущего пользователя (`perUser`)**: устанавливается в `%LOCALAPPDATA%\Programs\CyberLaunch` **без запроса прав администратора (UAC)**.
    - Создаёт ярлык **Cyber Launch** в меню «Пуск» и стандартную запись в **Параметры Windows → Приложения → Установленные приложения**.
    - **Бесшовное обновление поверх v1.0.0**: запуск `CyberLaunch-1.1.0-win-x64.msi` поверх существующей установки `v1.0.0` автоматически закрывает работающий экземпляр, обновляет приложение и **сохраняет все пользовательские настройки** в `%LOCALAPPDATA%\CyberLaunch\` (а при полном удалении очищает запись автозапуска `CyberLaunch`).
 
 ### Вариант 2: Портативный архив (`.zip`)
-1. Скачайте `CyberLaunch-1.1.0-win-x64-portable.zip`.
+1. Скачайте `CyberLaunch-1.1.0-win-x64-portable.zip` со страницы **[релизов](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
 2. Распакуйте архив в любую удобную папку.
 3. Запустите `CyberLaunch.App.exe`.
 
@@ -228,7 +287,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify-idle-cpu.ps1
 - `installer/CyberLaunch.Installer` — SDK-проект нативного per-user MSI-установщика на WiX Toolset v5 с поддержкой бесшовного обновления поверх предыдущих версий.
 - `tests/CyberLaunch.Tests` — модульные тесты.
 
-Дополнительная документация: [AGENTS.md](AGENTS.md), [docs/SPEC.md](docs/SPEC.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Дополнительная документация и ресурсы проекта: [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [AGENTS.md](AGENTS.md), [docs/SPEC.md](docs/SPEC.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 

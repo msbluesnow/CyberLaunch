@@ -19,8 +19,7 @@ CyberLaunch/
 ├── CyberLaunch.sln
 ├── docs/
 │   ├── SPEC.md
-│   ├── ARCHITECTURE.md
-│   └── SWARM_PLAYBOOK.md
+│   └── ARCHITECTURE.md
 ├── scripts/
 │   └── verify-idle-cpu.ps1            # 30s idle CPU/WorkingSet verification script
 ├── src/

@@ -23,8 +23,8 @@
     <!-- Add/Remove Programs metadata -->
     <Icon Id="CyberLaunchIcon.ico" SourceFile="..\..\src\CyberLaunch.App\Assets\cyberlaunch.ico" />
     <Property Id="ARPPRODUCTICON" Value="CyberLaunchIcon.ico" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/cyberlaunch/cyberlaunch" />
-    <Property Id="ARPHELPLINK" Value="https://github.com/cyberlaunch/cyberlaunch/issues" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/msbluesnow/CyberLaunch" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/msbluesnow/CyberLaunch/issues" />
     <Property Id="ARPCOMMENTS" Value="Lightweight radial pie-menu launcher for Windows 11" />
 
     <!-- Gracefully close running CyberLaunch instance on upgrade/uninstall -->
