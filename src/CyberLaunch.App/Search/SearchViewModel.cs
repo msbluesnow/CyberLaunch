@@ -93,7 +93,7 @@ public sealed class SearchResultRow
 
 public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
 {
-    private const int FileDebounceMs = 90;
+    private const int FileDebounceMs = 80;
 
     private static readonly Brush ModeCyan = Frozen(0x00, 0xE5, 0xFF, 255);
     private static readonly Brush ModeEmerald = Frozen(0x34, 0xD3, 0x99, 255);
@@ -103,6 +103,7 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
 
     private readonly IHybridSearchEngine _engine;
     private readonly IconCacheService _iconCache;
+    private readonly ISearchHistoryStore? _historyStore;
     private readonly ILogger? _logger;
     private readonly Dispatcher _dispatcher;
 
@@ -112,7 +113,9 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
     private ObservableCollection<SearchResultRow> _results = [];
     private string _query = string.Empty;
     private int _selectedIndex = -1;
+    private SearchFilterScope _activeScope = SearchFilterScope.All;
     private bool _isFileMode;
+    private bool _isShowingRecentHistory;
     private SearchBackendKind _backend = SearchBackendKind.AppsAndMenu;
     private string _hintText = string.Empty;
     private string _toastText = string.Empty;
@@ -121,11 +124,13 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
     public SearchViewModel(
         IHybridSearchEngine engine,
         IconCacheService iconCache,
+        ISearchHistoryStore? historyStore = null,
         ILogger? logger = null,
         Dispatcher? dispatcher = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _iconCache = iconCache ?? throw new ArgumentNullException(nameof(iconCache));
+        _historyStore = historyStore;
         _logger = logger;
         _dispatcher = dispatcher ?? Dispatcher.CurrentDispatcher;
 
@@ -177,7 +182,18 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
     public bool HasResults => _results.Count > 0;
     public bool ShowEmptyHint => _results.Count == 0;
     public bool IsFileMode => _isFileMode;
-    public bool ShowPrefixHint => !_isFileMode;
+    public SearchFilterScope ActiveScope => _activeScope;
+    public bool IsScopeAll => _activeScope == SearchFilterScope.All;
+    public bool IsScopeApps => _activeScope == SearchFilterScope.Apps;
+    public bool IsScopeFiles => _activeScope == SearchFilterScope.Files;
+    public bool ShowBackendBadge => _activeScope != SearchFilterScope.Apps;
+    public bool IsShowingRecentHistory => _isShowingRecentHistory && _results.Count > 0;
+    public string RecentHeaderText => Loc.Get("search.recentHeader");
+    public string ClearHistoryText => Loc.Get("search.clearHistory");
+    public string FilterAllText => Loc.Get("search.filterAll");
+    public string FilterAppsText => Loc.Get("search.filterApps");
+    public string FilterFilesText => Loc.Get("search.filterFiles");
+    public bool ShowPrefixHint => false;
     public string HintText => _hintText;
     public bool HasToast => _toastText.Length > 0;
     public string ToastText => _toastText;
@@ -197,9 +213,9 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
 
     public string ModeText => _backend switch
     {
-        SearchBackendKind.EverythingIpc => Loc.Get("search.modeFilesEverything"),
-        SearchBackendKind.WindowsSearchIndex => Loc.Get("search.modeFilesWindows"),
-        SearchBackendKind.None => Loc.Get("search.modeFilesUnavailable"),
+        SearchBackendKind.EverythingIpc => Loc.Get("search.backendEverything"),
+        SearchBackendKind.WindowsSearchIndex => Loc.Get("search.backendWindows"),
+        SearchBackendKind.None => Loc.Get("search.backendUnavailable"),
         _ => Loc.Get("search.modeApps")
     };
 
@@ -227,16 +243,78 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
         RefreshState();
     }
 
-    /// <summary>Clears query/results and cancels any in-flight search or toast. Called on show and hide.</summary>
-    public void Reset()
+    public void SetScope(SearchFilterScope scope)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _activeScope = scope;
+
+        // If user clicked All/Apps while a file prefix was typed, strip the prefix cleanly so the selected tab wins.
+        if (scope != SearchFilterScope.Files && IsFileQuery(_query))
+        {
+            var (_, stripped) = HybridSearchEngine.ParseQuery(_query, _config.Search.FileSearchPrefix);
+            _query = stripped;
+            OnPropertyChanged(nameof(Query));
+        }
+
+        StartSearch(_query);
+    }
+
+    public void CycleScope()
+    {
+        var next = _activeScope switch
+        {
+            SearchFilterScope.All => SearchFilterScope.Apps,
+            SearchFilterScope.Apps => SearchFilterScope.Files,
+            _ => SearchFilterScope.All
+        };
+        SetScope(next);
+    }
+
+    public void ClearHistory()
+    {
+        _historyStore?.Clear();
+        _isShowingRecentHistory = false;
+        if (string.IsNullOrWhiteSpace(_query))
+        {
+            ReplaceResults([]);
+        }
+
+        RefreshState();
+    }
+
+    public void RecordHistoryLaunch(SearchResultItem item)
+    {
+        if (_disposed || item is null || !_config.Search.SaveHistory)
+        {
+            return;
+        }
+
+        _historyStore?.Record(item);
+    }
+
+    /// <summary>Clears query/results and cancels any in-flight search or toast. Optionally loads recent history.</summary>
+    public void Reset(bool loadRecent = false)
     {
         CancelPending();
         StopToast();
         _query = string.Empty;
         OnPropertyChanged(nameof(Query));
+        _activeScope = SearchFilterScope.All;
         _isFileMode = false;
-        _backend = SearchBackendKind.AppsAndMenu;
+        _isShowingRecentHistory = false;
+        _backend = PredictFileBackend(_config);
         ReplaceResults([]);
+
+        if (loadRecent)
+        {
+            StartSearch(string.Empty);
+            return;
+        }
+
         RefreshState();
     }
 
@@ -378,40 +456,138 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var config = _config;
-        var isFile = IsFileQuery(raw);
-        var prefix = config.Search.FileSearchPrefix;
-        var effective = isFile ? raw[prefix.Length..] : raw;
+        var (hasFilePrefix, effective) = HybridSearchEngine.ParseQuery(raw, config.Search.FileSearchPrefix);
+        if (hasFilePrefix)
+        {
+            _activeScope = SearchFilterScope.Files;
+        }
 
-        _isFileMode = isFile;
-        _backend = isFile ? PredictFileBackend(config) : SearchBackendKind.AppsAndMenu;
+        var scope = _activeScope;
+        _isFileMode = scope == SearchFilterScope.Files;
+        _backend = scope == SearchFilterScope.Apps
+            ? SearchBackendKind.AppsAndMenu
+            : PredictFileBackend(config);
 
         if (string.IsNullOrWhiteSpace(effective))
         {
+            if (hasFilePrefix)
+            {
+                _isShowingRecentHistory = false;
+                ReplaceResults([]);
+                RefreshState();
+                return;
+            }
+
+            if (config.Search.SaveHistory && _historyStore is not null)
+            {
+                var ctsHistory = new CancellationTokenSource();
+                _cts = ctsHistory;
+                _ = LoadRecentHistoryAsync(scope, ctsHistory);
+                return;
+            }
+
+            _isShowingRecentHistory = false;
             ReplaceResults([]);
             RefreshState();
             return;
         }
 
+        _isShowingRecentHistory = false;
         var cts = new CancellationTokenSource();
         _cts = cts;
         RefreshState();
-        _ = RunSearchAsync(raw, isFile, config, cts);
+        _ = RunSearchAsync(raw, effective, scope, config, cts);
     }
 
-    private async Task RunSearchAsync(string raw, bool isFile, AppConfig config, CancellationTokenSource cts)
+    private async Task LoadRecentHistoryAsync(SearchFilterScope scope, CancellationTokenSource cts)
     {
         var token = cts.Token;
         try
         {
-            // Non-file queries run immediately (0 ms); file queries use a cancellable 90 ms debounce.
-            if (isFile)
+            var (recentItems, icons) = await Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                var loaded = _historyStore!.Load();
+                var filtered = loaded.Where(item => scope switch
+                {
+                    SearchFilterScope.Apps => item.Kind is not (SearchResultKind.File or SearchResultKind.Folder),
+                    SearchFilterScope.Files => item.Kind is SearchResultKind.File or SearchResultKind.Folder,
+                    _ => true
+                }).ToArray();
+
+                return (filtered, PreloadIcons(filtered, token));
+            }, token).ConfigureAwait(false);
+
+            await RunOnDispatcherAsync(() =>
+            {
+                if (token.IsCancellationRequested || _disposed)
+                {
+                    return;
+                }
+
+                _isShowingRecentHistory = recentItems.Length > 0;
+                var rows = BuildRows(recentItems, icons);
+                ReplaceResults(rows);
+                _hintText = rows.Count == 0 ? DefaultHint() : string.Empty;
+                RefreshState();
+            }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger?.Warn($"Failed to load recent search history: {ex.Message}");
+        }
+    }
+
+    private async Task RunSearchAsync(
+        string raw,
+        string effective,
+        SearchFilterScope scope,
+        AppConfig config,
+        CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        try
+        {
+            var runTwoPhaseUnified = scope == SearchFilterScope.All && effective.Length >= HybridSearchEngine.MinUnifiedFileQueryLength;
+
+            if (runTwoPhaseUnified)
+            {
+                // Phase 1 (0 ms): show local apps / wheel / system items immediately while user types.
+                var (phase1Response, phase1Icons) = await Task.Run(() =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    var r = _engine.SearchAppsImmediate(raw, config);
+                    token.ThrowIfCancellationRequested();
+                    return (r, PreloadIcons(r.Results, token));
+                }, token).ConfigureAwait(false);
+
+                await RunOnDispatcherAsync(() =>
+                {
+                    if (token.IsCancellationRequested || _disposed || phase1Response.Results.Count == 0)
+                    {
+                        return;
+                    }
+
+                    _isShowingRecentHistory = false;
+                    var rows = BuildRows(phase1Response.Results, phase1Icons);
+                    ReplaceResults(rows);
+                    RefreshState();
+                }).ConfigureAwait(false);
+
+                await Task.Delay(FileDebounceMs, token).ConfigureAwait(false);
+            }
+            else if (scope == SearchFilterScope.Files)
             {
                 await Task.Delay(FileDebounceMs, token).ConfigureAwait(false);
             }
 
+            // Full search (single-phase for Apps / 1-char All / Files, or Phase 2 merged Apps + Files).
             var (response, icons) = await Task.Run(async () =>
             {
-                var r = await _engine.SearchAsync(raw, config, token).ConfigureAwait(false);
+                var r = await _engine.SearchAsync(raw, config, scope, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 return (r, PreloadIcons(r.Results, token));
             }, token).ConfigureAwait(false);
@@ -423,8 +599,17 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
                     return;
                 }
 
+                _isShowingRecentHistory = false;
                 _isFileMode = response.IsFileMode;
-                _backend = response.BackendUsed;
+                if (response.ScopeUsed == SearchFilterScope.Files || response.BackendUsed is SearchBackendKind.EverythingIpc or SearchBackendKind.WindowsSearchIndex)
+                {
+                    _backend = response.BackendUsed;
+                }
+                else
+                {
+                    _backend = scope == SearchFilterScope.Apps ? SearchBackendKind.AppsAndMenu : PredictFileBackend(config);
+                }
+
                 var rows = BuildRows(response.Results, icons);
                 ReplaceResults(rows);
                 _hintText = BuildHint(response);
@@ -433,7 +618,7 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
         }
         catch (OperationCanceledException)
         {
-            // Superseded by a newer keystroke or hidden.
+            // Superseded by a newer keystroke, scope switch, or hide.
         }
         catch (Exception ex)
         {
@@ -442,6 +627,7 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
             {
                 if (!token.IsCancellationRequested && !_disposed)
                 {
+                    _isShowingRecentHistory = false;
                     ReplaceResults([]);
                     RefreshState();
                 }
@@ -535,16 +721,19 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var effective = response.EffectiveQuery?.Trim() ?? string.Empty;
-        if (response.IsFileMode && response.BackendUsed == SearchBackendKind.None)
+        if (response.ScopeUsed == SearchFilterScope.Files && response.BackendUsed == SearchBackendKind.None)
         {
             return Loc.Get("search.filesUnavailableHint");
         }
 
         if (effective.Length == 0)
         {
-            return response.IsFileMode
-                ? Loc.Format("search.emptyFilesPrompt", PrefixDisplay)
-                : Loc.Get("search.emptyApps");
+            return response.ScopeUsed switch
+            {
+                SearchFilterScope.Files => Loc.Format("search.emptyFilesPrompt", PrefixDisplay),
+                SearchFilterScope.Apps => Loc.Get("search.emptyApps"),
+                _ => Loc.Get("search.emptyUnified")
+            };
         }
 
         return Loc.Format("search.emptyNoResults", effective);
@@ -556,6 +745,7 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(Results));
         OnPropertyChanged(nameof(HasResults));
         OnPropertyChanged(nameof(ShowEmptyHint));
+        OnPropertyChanged(nameof(IsShowingRecentHistory));
         _selectedIndex = rows.Count > 0 ? 0 : -1;
         OnPropertyChanged(nameof(SelectedIndex));
         OnPropertyChanged(nameof(SelectedRow));
@@ -566,24 +756,29 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
     private string DefaultHint()
     {
         var raw = _query;
-        if (_isFileMode)
+        var (hasPrefix, stripped) = HybridSearchEngine.ParseQuery(raw, _config.Search.FileSearchPrefix);
+        var effective = hasPrefix ? stripped : raw.Trim();
+
+        if (_activeScope == SearchFilterScope.Files)
         {
             if (_backend == SearchBackendKind.None)
             {
                 return Loc.Get("search.filesUnavailableHint");
             }
 
-            var prefix = _config.Search.FileSearchPrefix ?? string.Empty;
-            var effective = raw.Length >= prefix.Length ? raw[prefix.Length..].Trim() : string.Empty;
             return effective.Length == 0
                 ? Loc.Format("search.emptyFilesPrompt", PrefixDisplay)
                 : Loc.Format("search.emptyNoResults", effective);
         }
 
-        var trimmed = raw.Trim();
-        return trimmed.Length == 0
-            ? Loc.Get("search.emptyApps")
-            : Loc.Format("search.emptyNoResults", trimmed);
+        if (effective.Length == 0)
+        {
+            return _activeScope == SearchFilterScope.Apps
+                ? Loc.Get("search.emptyApps")
+                : Loc.Get("search.emptyUnified");
+        }
+
+        return Loc.Format("search.emptyNoResults", effective);
     }
 
     private void RefreshState()
@@ -594,6 +789,17 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
         }
 
         OnPropertyChanged(nameof(IsFileMode));
+        OnPropertyChanged(nameof(ActiveScope));
+        OnPropertyChanged(nameof(IsScopeAll));
+        OnPropertyChanged(nameof(IsScopeApps));
+        OnPropertyChanged(nameof(IsScopeFiles));
+        OnPropertyChanged(nameof(ShowBackendBadge));
+        OnPropertyChanged(nameof(IsShowingRecentHistory));
+        OnPropertyChanged(nameof(RecentHeaderText));
+        OnPropertyChanged(nameof(ClearHistoryText));
+        OnPropertyChanged(nameof(FilterAllText));
+        OnPropertyChanged(nameof(FilterAppsText));
+        OnPropertyChanged(nameof(FilterFilesText));
         OnPropertyChanged(nameof(ShowPrefixHint));
         OnPropertyChanged(nameof(ModeText));
         OnPropertyChanged(nameof(ModeBrush));
@@ -651,13 +857,35 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
             return;
         }
 
+        void RefreshOnLanguage()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (_results.Count > 0)
+            {
+                var prevIndex = _selectedIndex;
+                var items = _results.Select(r => r.Item).ToArray();
+                var icons = _results.Select(r => r.Icon).ToArray();
+                _results = new ObservableCollection<SearchResultRow>(BuildRows(items, icons));
+                OnPropertyChanged(nameof(Results));
+                _selectedIndex = prevIndex >= 0 && prevIndex < _results.Count ? prevIndex : (_results.Count > 0 ? 0 : -1);
+                OnPropertyChanged(nameof(SelectedIndex));
+                OnPropertyChanged(nameof(SelectedRow));
+            }
+
+            RefreshState();
+        }
+
         if (!_dispatcher.CheckAccess())
         {
-            _dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(RefreshState));
+            _dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(RefreshOnLanguage));
             return;
         }
 
-        RefreshState();
+        RefreshOnLanguage();
     }
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>

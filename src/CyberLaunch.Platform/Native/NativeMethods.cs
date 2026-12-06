@@ -91,6 +91,10 @@ internal static unsafe class NativeMethods
     public const uint MONITORINFOF_PRIMARY = 1;
     public const int MDT_EFFECTIVE_DPI = 0;
 
+    public const uint MAPVK_VK_TO_VSC = 0;
+    public const uint MAPVK_VSC_TO_VK_EX = 3;
+    public const uint TOUNICODE_NO_STATE_CHANGE = 0x00000004;
+
     public const uint SHGFI_ICON = 0x000000100;
     public const uint SHGFI_LARGEICON = 0x000000000;
     public const uint SHGFI_PIDL = 0x000000008;
@@ -615,6 +619,28 @@ internal static unsafe class NativeMethods
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool CloseServiceHandle(nint hSCObject);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern int GetKeyboardLayoutList(int nBuff, [Out] nint[]? lpList);
+
+    [DllImport("user32.dll")]
+    public static extern nint GetKeyboardLayout(uint idThread);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern short VkKeyScanExW(char ch, nint dwhkl);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint MapVirtualKeyExW(uint uCode, uint uMapType, nint dwhkl);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int ToUnicodeEx(
+        uint wVirtKey,
+        uint wScanCode,
+        byte[] lpKeyState,
+        [Out] char[] pwszBuff,
+        int cchBuff,
+        uint wFlags,
+        nint dwhkl);
 }
 
 [ComImport]

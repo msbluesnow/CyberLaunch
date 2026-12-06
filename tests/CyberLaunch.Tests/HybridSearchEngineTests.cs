@@ -73,7 +73,7 @@ public sealed class HybridSearchEngineTests
         var engine = new HybridSearchEngine(appsProvider, [spyFileProvider], loc);
 
         // Acronym hits deduplicated VS Code (wheel slice wins, so CanPinToWheel is false)
-        var vscResponse = await engine.SearchAsync("vsc", config);
+        var vscResponse = await engine.SearchAsync("vsc", config, SearchFilterScope.Apps);
         Assert.False(vscResponse.IsFileMode);
         Assert.Equal(SearchBackendKind.AppsAndMenu, vscResponse.BackendUsed);
         Assert.Equal(0, spyFileProvider.SearchCallCount);
@@ -83,16 +83,19 @@ public sealed class HybridSearchEngineTests
         Assert.False(codeItem.CanPinToWheel);
 
         // System command NOT on the default wheel is still searchable with localized title
-        var winSettings = await engine.SearchAsync("парам", config);
+        var winSettings = await engine.SearchAsync("парам", config, SearchFilterScope.Apps);
         var sysItem = Assert.Single(winSettings.Results, r => r.Kind == SearchResultKind.SystemCommand && r.Target == nameof(SystemCommandKind.OpenWindowsSettings));
         Assert.Equal("Параметры Windows", sysItem.Title);
         Assert.True(sysItem.CanPinToWheel);
 
         // System command ALREADY on the wheel (Russian label vs English target) keeps WheelSlice identity
-        var lockResp = await engine.SearchAsync("Lock", config);
+        var lockResp = await engine.SearchAsync("Lock", config, SearchFilterScope.Apps);
         var lockItem = Assert.Single(lockResp.Results, r => r.Target == nameof(SystemCommandKind.Lock));
         Assert.Equal(SearchResultKind.WheelSlice, lockItem.Kind);
         Assert.False(lockItem.CanPinToWheel);
+
+        // Even with 2+ chars, SearchFilterScope.Apps never invokes file providers
+        Assert.Equal(0, spyFileProvider.SearchCallCount);
     }
 
     [Fact]
@@ -106,7 +109,10 @@ public sealed class HybridSearchEngineTests
         Assert.False(response.IsFileMode);
         Assert.Equal(SearchBackendKind.AppsAndMenu, response.BackendUsed);
         Assert.Empty(response.Results);
-        Assert.Equal(HybridSearchEngine.HintEmptyApps, response.HintKey);
+        Assert.Equal(HybridSearchEngine.HintEmptyUnified, response.HintKey);
+
+        var appsOnlyEmpty = await engine.SearchAsync("   ", config, SearchFilterScope.Apps);
+        Assert.Equal(HybridSearchEngine.HintEmptyApps, appsOnlyEmpty.HintKey);
     }
 
     [Fact]
@@ -145,7 +151,7 @@ public sealed class HybridSearchEngineTests
         var spaceConfig = DefaultConfigFactory.CreateDefault();
         spaceConfig.Search.FileSearchPrefix = " ";
 
-        var noLeadingSpace = await engine.SearchAsync("budget", spaceConfig);
+        var noLeadingSpace = await engine.SearchAsync("budget", spaceConfig, SearchFilterScope.Apps);
         Assert.False(noLeadingSpace.IsFileMode);
         Assert.Single(noLeadingSpace.Results);
         Assert.Equal("Budget App", noLeadingSpace.Results[0].Title);
@@ -240,6 +246,113 @@ public sealed class HybridSearchEngineTests
 
         var fileRes = await engine.SearchAsync("/file", config);
         Assert.Equal(5, fileRes.Results.Count);
+    }
+
+    [Fact]
+    public async Task SearchAsync_UnifiedAllScope_SkipsFilesUnderTwoCharsAndMergesAppsThenFilesAbove()
+    {
+        var fileProvider = new QueryAwareFileProvider(SearchBackendKind.EverythingIpc, available: true,
+        [
+            new SearchResultItem("f1", "budget-2026.xlsx", @"D:\Work", SearchResultKind.File, ActionType.LaunchApp, @"D:\Work\budget-2026.xlsx"),
+            new SearchResultItem("f2", "budget-notes.md", @"D:\Work", SearchResultKind.File, ActionType.LaunchApp, @"D:\Work\budget-notes.md"),
+            new SearchResultItem("f3", "budget-archive", @"D:\Work", SearchResultKind.Folder, ActionType.OpenFolder, @"D:\Work\budget-archive")
+        ]);
+        var apps = new FakeInstalledAppsProvider(
+        [
+            new SearchResultItem("a1", "Budget App", "App", SearchResultKind.InstalledApp, ActionType.LaunchApp, @"C:\Apps\budget.exe"),
+            new SearchResultItem("a2", "Budget Planner", "App", SearchResultKind.InstalledApp, ActionType.LaunchApp, @"C:\Apps\planner.exe"),
+            new SearchResultItem("a3", "Budget Tracker", "App", SearchResultKind.InstalledApp, ActionType.LaunchApp, @"C:\Apps\tracker.exe")
+        ]);
+        var engine = new HybridSearchEngine(apps, [fileProvider]);
+        var config = DefaultConfigFactory.CreateDefault();
+        config.Search.MaxResults = 4;
+
+        // 1-char query in All scope stays strictly local (0 ms, no file IPC)
+        var shortQuery = await engine.SearchAsync("b", config, SearchFilterScope.All);
+        Assert.Empty(fileProvider.Queries);
+        Assert.All(shortQuery.Results, r =>
+            Assert.True(r.Kind is SearchResultKind.InstalledApp or SearchResultKind.WheelSlice or SearchResultKind.SystemCommand));
+
+        // 2+ char query merges apps on top + reserved file slots below up to MaxResults
+        var unified = await engine.SearchAsync("bu", config, SearchFilterScope.All);
+        Assert.Single(fileProvider.Queries);
+        Assert.Equal(4, unified.Results.Count);
+        Assert.Contains(unified.Results, r => r.Kind == SearchResultKind.InstalledApp);
+        Assert.Contains(unified.Results, r => r.Kind is SearchResultKind.File or SearchResultKind.Folder);
+
+        // Apps appear before files
+        var firstFileIdx = unified.Results.ToList().FindIndex(r => r.Kind is SearchResultKind.File or SearchResultKind.Folder);
+        var lastAppIdx = unified.Results.ToList().FindLastIndex(r => r.Kind is SearchResultKind.InstalledApp or SearchResultKind.WheelSlice or SearchResultKind.SystemCommand);
+        Assert.True(lastAppIdx < firstFileIdx);
+
+        // Slash prefix still forces Files scope even when Scope = All
+        var forcedFiles = await engine.SearchAsync("/bu", config, SearchFilterScope.All);
+        Assert.True(forcedFiles.IsFileMode);
+        Assert.Equal(SearchFilterScope.Files, forcedFiles.ScopeUsed);
+        Assert.All(forcedFiles.Results, r => Assert.True(r.Kind is SearchResultKind.File or SearchResultKind.Folder));
+    }
+
+    [Fact]
+    public async Task SearchAsync_LayoutAutoCorrection_FindsAppsAndFilesAcrossMistypedLayouts()
+    {
+        var fileProvider = new QueryAwareFileProvider(SearchBackendKind.EverythingIpc, available: true,
+        [
+            new SearchResultItem("f1", "report-q4.pdf", @"C:\Docs", SearchResultKind.File, ActionType.LaunchApp, @"C:\Docs\report-q4.pdf"),
+            new SearchResultItem("f2", "zip-archive.7z", @"C:\Docs", SearchResultKind.File, ActionType.LaunchApp, @"C:\Docs\zip-archive.7z")
+        ]);
+        var apps = new FakeInstalledAppsProvider(
+        [
+            new SearchResultItem("a-npp", "Notepad++", "App", SearchResultKind.InstalledApp, ActionType.LaunchApp, @"C:\Apps\notepad++.exe"),
+            new SearchResultItem("a-exp", "Проводник", "App", SearchResultKind.InstalledApp, ActionType.LaunchApp, "explorer.exe")
+        ]);
+        var engine = new HybridSearchEngine(apps, [fileProvider]);
+        var config = DefaultConfigFactory.CreateDefault();
+
+        // Russian keystrokes on English word: "тщеу" -> "note" -> Notepad++
+        var mistypedRu = await engine.SearchAsync("тщеу", config, SearchFilterScope.Apps);
+        Assert.Contains(mistypedRu.Results, r => r.Title == "Notepad++");
+
+        // Latin keystrokes on Russian word: "ghjdjlybr" -> "проводник"
+        var mistypedEn = await engine.SearchAsync("ghjdjlybr", config, SearchFilterScope.Apps);
+        Assert.Contains(mistypedEn.Results, r => r.Title == "Проводник");
+
+        // Mistyped file query: "/кузщке" -> tries "кузщке" (0 hits), retries "report" -> finds report-q4.pdf!
+        var mistypedFile = await engine.SearchAsync("/кузщке", config, SearchFilterScope.Files);
+        Assert.Equal("report-q4.pdf", Assert.Single(mistypedFile.Results).Title);
+        Assert.Equal(["кузщке", "report"], fileProvider.Queries);
+
+        // Arbitrary multi-layout custom converter (e.g. German QWERTZ "яшз" -> "zip") works identically
+        var qwertzEngine = new HybridSearchEngine(apps, [fileProvider], layoutConverter: new StubQwertzConverter());
+        var customLayoutFile = await qwertzEngine.SearchAsync("яшз", config, SearchFilterScope.Files);
+        Assert.Equal("zip-archive.7z", Assert.Single(customLayoutFile.Results).Title);
+    }
+
+    private sealed class StubQwertzConverter : IKeyboardLayoutConverter
+    {
+        public IReadOnlyList<string> ExpandAcrossInstalledLayouts(string query) =>
+            string.Equals(query, "яшз", StringComparison.OrdinalIgnoreCase)
+                ? [query, "zip"]
+                : [query];
+    }
+
+    private sealed class QueryAwareFileProvider(
+        SearchBackendKind backend,
+        bool available,
+        IReadOnlyList<SearchResultItem> corpus) : IFileSearchProvider
+    {
+        public List<string> Queries { get; } = [];
+        public SearchBackendKind Backend => backend;
+        public bool IsAvailable() => available;
+
+        public Task<IReadOnlyList<SearchResultItem>> SearchAsync(string query, int maxResults, CancellationToken cancellationToken)
+        {
+            Queries.Add(query);
+            var matched = corpus
+                .Where(item => item.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .Take(maxResults)
+                .ToArray();
+            return Task.FromResult<IReadOnlyList<SearchResultItem>>(matched);
+        }
     }
 
     private sealed class FakeInstalledAppsProvider(IReadOnlyList<SearchResultItem> items) : IInstalledAppsProvider

@@ -30,6 +30,7 @@ public sealed class SearchManager : IDisposable
     private readonly IMonitorService _monitorService;
     private readonly IWindowPositioner _windowPositioner;
     private readonly IconCacheService _iconCache;
+    private readonly ISearchHistoryStore? _historyStore;
     private readonly ILogger? _logger;
     private readonly Dispatcher _dispatcher;
 
@@ -45,6 +46,7 @@ public sealed class SearchManager : IDisposable
         IMonitorService monitorService,
         IWindowPositioner windowPositioner,
         IconCacheService iconCache,
+        ISearchHistoryStore? historyStore = null,
         ILogger? logger = null,
         Dispatcher? dispatcher = null)
     {
@@ -54,6 +56,7 @@ public sealed class SearchManager : IDisposable
         _monitorService = monitorService ?? throw new ArgumentNullException(nameof(monitorService));
         _windowPositioner = windowPositioner ?? throw new ArgumentNullException(nameof(windowPositioner));
         _iconCache = iconCache ?? throw new ArgumentNullException(nameof(iconCache));
+        _historyStore = historyStore;
         _logger = logger;
         _dispatcher = dispatcher ?? Dispatcher.CurrentDispatcher;
     }
@@ -160,7 +163,7 @@ public sealed class SearchManager : IDisposable
             return _window;
         }
 
-        _viewModel = new SearchViewModel(_engine, _iconCache, _logger, _dispatcher);
+        _viewModel = new SearchViewModel(_engine, _iconCache, _historyStore, _logger, _dispatcher);
         _viewModel.ApplyConfig(_config);
         _viewModel.ActivationRequested += OnActivationRequested;
         _viewModel.PinRequested += OnPinRequested;
@@ -222,7 +225,11 @@ public sealed class SearchManager : IDisposable
             result = new ActionExecutionResult(false, ex.Message, ActionFailureKind.ExecutionError, item.Target);
         }
 
-        if (!result.Success)
+        if (result.Success)
+        {
+            _viewModel?.RecordHistoryLaunch(item);
+        }
+        else
         {
             _logger?.Warn($"Search result '{item.Title}' ({e.Mode}) failed: {result.ErrorMessage}");
             ActionFailed?.Invoke(this, new SearchActionFailedEventArgs(item, result));

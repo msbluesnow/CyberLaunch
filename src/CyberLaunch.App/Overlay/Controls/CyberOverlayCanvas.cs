@@ -507,14 +507,7 @@ public class CyberOverlayCanvas : FrameworkElement
                 break;
 
             case HitRegionKind.SearchButton:
-                if (ShowSearchButton)
-                {
-                    RaiseSearchRequested();
-                }
-                else
-                {
-                    RaiseCenterHubClicked();
-                }
+                RaiseCenterHubClicked();
                 e.Handled = true;
                 break;
 
@@ -712,6 +705,20 @@ public class CyberOverlayCanvas : FrameworkElement
         }
     }
 
+    private RectDip ResolveEffectiveSettingsBounds(HubGeometry hub)
+    {
+        if (CanGoBack || hub.SettingsButtonBounds.Width <= 0 || hub.SettingsButtonBounds.Height <= 0)
+        {
+            return hub.SettingsButtonBounds;
+        }
+
+        return new RectDip(
+            hub.Center.X - (hub.SettingsButtonBounds.Width * 0.5),
+            hub.SettingsButtonBounds.Y,
+            hub.SettingsButtonBounds.Width,
+            hub.SettingsButtonBounds.Height);
+    }
+
     private HitTestResult HitTestAt(Point point)
     {
         var geom = Geometry;
@@ -720,18 +727,40 @@ public class CyberOverlayCanvas : FrameworkElement
             return HitTestResult.None;
         }
 
-        var hit = geom.HitTest(new PointDip(point.X, point.Y));
+        var pt = new PointDip(point.X, point.Y);
+        var effectiveSettings = ResolveEffectiveSettingsBounds(geom.Hub);
+        if (!CanGoBack && effectiveSettings.Width > 0 && effectiveSettings.Height > 0 && effectiveSettings.Contains(pt))
+        {
+            return new HitTestResult(HitRegionKind.SettingsButton, -1);
+        }
+
+        var hit = geom.HitTest(pt);
         if (hit.Region == HitRegionKind.BackButton && !CanGoBack)
         {
             return new HitTestResult(HitRegionKind.CenterHub, -1);
         }
 
-        if (hit.Region == HitRegionKind.SearchButton && (!ShowSearchButton || IsDesignMode))
+        if (hit.Region == HitRegionKind.SettingsButton && !CanGoBack)
+        {
+            return new HitTestResult(HitRegionKind.CenterHub, -1);
+        }
+
+        if (hit.Region == HitRegionKind.SearchButton)
         {
             return new HitTestResult(HitRegionKind.CenterHub, -1);
         }
 
         return hit;
+    }
+
+    internal void SetHoveredHubRegionForCapture(HitRegionKind region)
+    {
+        if (_hoveredHubRegion != region)
+        {
+            _hoveredHubRegion = region;
+        }
+
+        RefreshVisuals();
     }
 
     private void UpdateHoverFromPoint(Point point) => UpdateHoverFromHit(HitTestAt(point));
@@ -756,6 +785,25 @@ public class CyberOverlayCanvas : FrameworkElement
             changed = true;
         }
 
+        if (!(IsDesignMode && _isSliceDragging))
+        {
+            var showHand = hit.Region is HitRegionKind.Slice or HitRegionKind.SettingsButton
+                || (hit.Region == HitRegionKind.BackButton && CanGoBack)
+                || (hit.Region == HitRegionKind.CenterHub && (CanGoBack || (!IsDesignMode && ShowSearchButton)));
+            var desiredCursor = showHand ? Cursors.Hand : null;
+            if (Cursor != desiredCursor)
+            {
+                if (desiredCursor is not null)
+                {
+                    Cursor = desiredCursor;
+                }
+                else
+                {
+                    ClearValue(CursorProperty);
+                }
+            }
+        }
+
         if (changed)
         {
             InvalidateVisual();
@@ -772,6 +820,10 @@ public class CyberOverlayCanvas : FrameworkElement
 
         _hoveredHubRegion = HitRegionKind.None;
         _pressedHit = HitTestResult.None;
+        if (!(IsDesignMode && _isSliceDragging))
+        {
+            ClearValue(CursorProperty);
+        }
         CancelSliceDrag();
         if (changed)
         {
@@ -1254,7 +1306,9 @@ public class CyberOverlayCanvas : FrameworkElement
 
             if (hub.RadiusDip > 12)
             {
-                var innerRingPen = CreatePen(ApplyOpacity(palette.Accent, 0.22), 1.0);
+                var ringAlpha = IsShowingHubSearchCue ? 0.44 : 0.22;
+                var ringWidth = IsShowingHubSearchCue ? 1.4 : 1.0;
+                var innerRingPen = CreatePen(ApplyOpacity(palette.Accent, ringAlpha), ringWidth);
                 dc.DrawEllipse(null, innerRingPen, center, hub.RadiusDip - 4.0, hub.RadiusDip - 4.0);
             }
 
@@ -1307,31 +1361,21 @@ public class CyberOverlayCanvas : FrameworkElement
                 palette);
         }
 
-        // Interactive Settings ⚙ button
-        if (hub.SettingsButtonBounds.Width > 4 && hub.SettingsButtonBounds.Height > 4)
+        // Interactive Settings ⚙ button (centered horizontally on root hub when Back is hidden)
+        var settingsBounds = ResolveEffectiveSettingsBounds(hub);
+        if (settingsBounds.Width > 4 && settingsBounds.Height > 4)
         {
             DrawChromeButton(
                 dc,
-                hub.SettingsButtonBounds,
+                settingsBounds,
                 BuiltInVectorIcons.SettingsGear,
                 _hoveredHubRegion == HitRegionKind.SettingsButton,
                 palette);
         }
-
-        // Interactive Search 🔍 button
-        if (HasVisibleSearchButton(hub))
-        {
-            DrawChromeButton(
-                dc,
-                hub.SearchButtonBounds,
-                BuiltInVectorIcons.SearchGlass,
-                _hoveredHubRegion == HitRegionKind.SearchButton,
-                palette);
-        }
     }
 
-    private bool HasVisibleSearchButton(HubGeometry hub) =>
-        ShowSearchButton && hub.SearchButtonBounds.Width > 4 && hub.SearchButtonBounds.Height > 4;
+    private bool IsShowingHubSearchCue =>
+        !IsDesignMode && !CanGoBack && ShowSearchButton && _hoveredHubRegion == HitRegionKind.CenterHub && HoveredSlotIndex < 0;
 
     private void DrawCircularHubText(
         DrawingContext dc,
@@ -1344,11 +1388,9 @@ public class CyberOverlayCanvas : FrameworkElement
         var titleFontSize = Math.Clamp(palette.FontSize * 0.92, 9.5, 14.0);
 
         // Position text to avoid overlapping BackButtonBounds / SettingsButtonBounds
-        var buttonsCenterY = (hub.BackButtonBounds.CenterY + hub.SettingsButtonBounds.CenterY) * 0.5;
-        if (HasVisibleSearchButton(hub))
-        {
-            buttonsCenterY = (hub.BackButtonBounds.CenterY + hub.SettingsButtonBounds.CenterY + hub.SearchButtonBounds.CenterY) / 3.0;
-        }
+        var buttonsCenterY = CanGoBack
+            ? (hub.BackButtonBounds.CenterY + hub.SettingsButtonBounds.CenterY) * 0.5
+            : hub.SettingsButtonBounds.CenterY;
         var buttonsInLowerHalf = buttonsCenterY > hub.Center.Y + 4.0;
         var buttonsInUpperHalf = buttonsCenterY < hub.Center.Y - 4.0;
 
@@ -1379,6 +1421,33 @@ public class CyberOverlayCanvas : FrameworkElement
             {
                 crumbCenterY = hub.Center.Y + (hub.RadiusDip * 0.44);
             }
+        }
+
+        if (IsShowingHubSearchCue)
+        {
+            var cueLabel = LocalizationManager.Instance.Get("overlay.hubSearchCue");
+            var cueIconSize = Math.Clamp(titleFontSize + 1.5, 10.5, 14.0);
+            var cueGap = 4.0;
+            var cueMaxTextWidth = Math.Max(20, maxWidth - cueIconSize - cueGap - 4.0);
+            var cueText = CreateFormattedText(
+                cueLabel,
+                palette.Typeface,
+                titleFontSize,
+                CreateBrush(palette.Text),
+                pixelsPerDip,
+                cueMaxTextWidth);
+
+            var totalW = cueIconSize + cueGap + cueText.Width;
+            var startX = hub.Center.X - (totalW * 0.5);
+            DrawVectorIcon24(
+                dc,
+                BuiltInVectorIcons.SearchGlass,
+                new Point(startX + (cueIconSize * 0.5), titleCenterY),
+                cueIconSize,
+                palette.Accent,
+                strokeWidthIn24: 2.2);
+            dc.DrawText(cueText, new Point(startX + cueIconSize + cueGap, titleCenterY - (cueText.Height * 0.5)));
+            return;
         }
 
         var titleText = CreateFormattedText(

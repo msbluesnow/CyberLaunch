@@ -19,6 +19,22 @@ public enum SearchBackendKind
     None
 }
 
+public enum SearchFilterScope
+{
+    All,
+    Apps,
+    Files
+}
+
+public interface IKeyboardLayoutConverter
+{
+    /// <summary>
+    /// Returns the original query first, followed by deduplicated equivalents obtained by remapping
+    /// the physical keystrokes across all keyboard layouts currently installed in the OS.
+    /// </summary>
+    IReadOnlyList<string> ExpandAcrossInstalledLayouts(string query);
+}
+
 public sealed record SearchResultItem(
     string Id,
     string Title,
@@ -53,7 +69,8 @@ public sealed record SearchResponse(
     bool IsFileMode,
     SearchBackendKind BackendUsed,
     IReadOnlyList<SearchResultItem> Results,
-    string? HintKey = null);
+    string? HintKey = null,
+    SearchFilterScope ScopeUsed = SearchFilterScope.All);
 
 public interface IInstalledAppsProvider
 {
@@ -71,5 +88,7 @@ public interface IHybridSearchEngine
 {
     bool IsEverythingAvailable { get; }
     Task<SearchResponse> SearchAsync(string? rawQuery, AppConfig config, CancellationToken cancellationToken = default);
+    Task<SearchResponse> SearchAsync(string? rawQuery, AppConfig config, SearchFilterScope scope, CancellationToken cancellationToken = default);
+    SearchResponse SearchAppsImmediate(string? rawQuery, AppConfig config);
     void InvalidateAppCache();
 }

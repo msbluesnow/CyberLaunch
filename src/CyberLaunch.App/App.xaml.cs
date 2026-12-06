@@ -59,6 +59,8 @@ public partial class App : Application
     private IInstalledAppsProvider? _installedAppsProvider;
     private IFileSearchProvider? _everythingProvider;
     private IFileSearchProvider? _windowsSearchProvider;
+    private IKeyboardLayoutConverter? _keyboardLayoutConverter;
+    private ISearchHistoryStore? _searchHistoryStore;
     private IHybridSearchEngine? _searchEngine;
     private IconCacheService? _searchIconCache;
     private SearchManager? _searchManager;
@@ -176,10 +178,13 @@ public partial class App : Application
             _installedAppsProvider = new InstalledAppsProvider(_logger);
             _everythingProvider = new EverythingIpcProvider(_logger);
             _windowsSearchProvider = new WindowsSearchProvider(_logger);
+            _keyboardLayoutConverter = new WindowsKeyboardLayoutConverter(_logger);
+            _searchHistoryStore = new SearchHistoryStore(Path.Combine(_configStore.ConfigDirectory, "search-history.json"));
             _searchEngine = new HybridSearchEngine(
                 _installedAppsProvider,
                 [_everythingProvider, _windowsSearchProvider],
-                _localizationService);
+                _localizationService,
+                _keyboardLayoutConverter);
             _searchIconCache = new IconCacheService(_iconExtractor, _logger);
             _autoStartService = new AutoStartService(_logger);
             _layoutEngine = new ParametricLayoutEngine();
@@ -205,6 +210,7 @@ public partial class App : Application
                 _monitorService,
                 _windowPositioner,
                 _searchIconCache,
+                _searchHistoryStore,
                 _logger,
                 Dispatcher);
             _searchManager.PinToWheelRequested += OnSearchPinToWheelRequested;
@@ -879,6 +885,30 @@ public partial class App : Application
                 themePresetIndex: 0,
                 Path.Combine(outputDir, "overlay-circular-6.png"));
 
+            // 1b. Main hub hover cue (center hover displays "Search" / "Поиск" without tiny magnifying-glass button)
+            var hubCueCfg = originalConfig.DeepClone();
+            hubCueCfg.Display.MonitorMode = MonitorMode.CursorMonitor;
+            hubCueCfg.Display.Placement = OverlayPlacement.CenteredOnMonitor;
+            hubCueCfg.Display.DisableAllAnimations = true;
+            hubCueCfg.Search.Enabled = true;
+            hubCueCfg.Layout.Mode = LayoutMode.CircularWheel;
+            hubCueCfg.Theme = BuiltInPresets.ThemePresets[0].Theme.Clone();
+            hubCueCfg.RootMenu = BuildSampleMenuForCount(originalConfig.RootMenu, 6);
+            _localizationService?.SetLanguage("en");
+            _overlayManager.ApplyConfig(hubCueCfg);
+            _overlayManager.Show();
+            await Task.Delay(180);
+            var hubCueWin = Windows.OfType<OverlayWindow>().FirstOrDefault(w => w.IsVisible);
+            if (hubCueWin is not null)
+            {
+                hubCueWin.Canvas.HoveredSlotIndex = -1;
+                hubCueWin.Canvas.SetHoveredHubRegionForCapture(HitRegionKind.CenterHub);
+                await Task.Delay(60);
+                CaptureOverlayWindow(hubCueWin, Path.Combine(outputDir, "overlay-hub-search-hover.png"));
+            }
+            _overlayManager.Hide();
+            await Task.Delay(80);
+
             // 2. AdaptivePolygon showcase across key N = 3, 4, 5, 6, 8, 10, 12
             int[] polyCounts = [3, 4, 5, 6, 8, 10, 12];
             for (var idx = 0; idx < polyCounts.Length; idx++)
@@ -893,31 +923,71 @@ public partial class App : Application
                     Path.Combine(outputDir, $"overlay-poly-{n}.png"));
             }
 
-            // 3. SearchWindow (Apps mode + File prefix mode)
-            if (_searchManager is not null)
+            // 3. SearchWindow (Recent History, Unified All EN & RU, File prefix mode — never mutating user's live history)
+            if (_shellLauncher is not null && _searchIconCache is not null && _windowPositioner is not null)
             {
-                var searchCfg = originalConfig.DeepClone();
-                searchCfg.Display.DisableAllAnimations = true;
-                searchCfg.Theme = BuiltInPresets.ThemePresets[0].Theme.Clone();
-                _searchManager.ApplyConfig(searchCfg);
-                _localizationService?.SetLanguage("en");
-                _searchManager.Show();
-                await Task.Delay(180);
-
-                var searchWin = Windows.OfType<SearchWindow>().FirstOrDefault(w => w.IsVisible);
-                if (searchWin is not null && searchWin.DataContext is SearchViewModel svm)
+                var tempHistoryPath = Path.Combine(Path.GetTempPath(), $"cyberlaunch-shot-history-{Guid.NewGuid():N}.json");
+                try
                 {
-                    svm.Query = "e";
-                    await Task.Delay(320);
-                    CaptureWpfWindowWithBackdrop(searchWin, Path.Combine(outputDir, "search-apps.png"));
+                    var shotHistory = new SearchHistoryStore(tempHistoryPath);
+                    shotHistory.Record(new SearchResultItem("hist-1", "Windows Terminal", "Wheel", SearchResultKind.WheelSlice, ActionType.LaunchApp, "wt.exe", VectorIconKey: "terminal", CanPinToWheel: false, CanRunAsAdmin: true));
+                    shotHistory.Record(new SearchResultItem("hist-2", "PowerShell", @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", SearchResultKind.InstalledApp, ActionType.LaunchApp, "powershell.exe", VectorIconKey: "terminal", CanPinToWheel: true, CanRunAsAdmin: true));
+                    shotHistory.Record(new SearchResultItem("hist-3", "README.md", @"C:\Users\Developer\CyberLaunch", SearchResultKind.File, ActionType.LaunchApp, @"C:\Users\Developer\CyberLaunch\README.md", CanPinToWheel: true, CanOpenLocation: true));
 
-                    svm.Query = "/cyber";
-                    await Task.Delay(400);
-                    CaptureWpfWindowWithBackdrop(searchWin, Path.Combine(outputDir, "search-files.png"));
+                    var shotFileProvider = new CaptureSampleFileProvider();
+                    var shotEngine = new HybridSearchEngine(
+                        new DemoInstalledAppsProvider(),
+                        [shotFileProvider],
+                        _localizationService,
+                        _keyboardLayoutConverter);
+
+                    var searchCfg = originalConfig.DeepClone();
+                    searchCfg.Display.DisableAllAnimations = true;
+                    searchCfg.Search.SaveHistory = true;
+                    searchCfg.Search.MaxResults = 6;
+                    searchCfg.Theme = BuiltInPresets.ThemePresets[0].Theme.Clone();
+
+                    using var shotSearchManager = new SearchManager(
+                        searchCfg,
+                        shotEngine,
+                        _shellLauncher,
+                        _monitorService,
+                        _windowPositioner,
+                        _searchIconCache,
+                        shotHistory,
+                        _logger,
+                        Dispatcher);
+
+                    _localizationService?.SetLanguage("en");
+                    shotSearchManager.Show();
+                    await Task.Delay(260);
+
+                    var searchWin = Windows.OfType<SearchWindow>().FirstOrDefault(w => w.IsVisible);
+                    if (searchWin is not null && searchWin.DataContext is SearchViewModel svm)
+                    {
+                        CaptureWpfWindowWithBackdrop(searchWin, Path.Combine(outputDir, "search-recent.png"));
+
+                        svm.Query = "ter";
+                        await Task.Delay(340);
+                        CaptureWpfWindowWithBackdrop(searchWin, Path.Combine(outputDir, "search-unified-en.png"));
+
+                        _localizationService?.SetLanguage("ru");
+                        await Task.Delay(160);
+                        CaptureWpfWindowWithBackdrop(searchWin, Path.Combine(outputDir, "search-unified-ru.png"));
+
+                        _localizationService?.SetLanguage("en");
+                        svm.Query = "/cyber";
+                        await Task.Delay(340);
+                        CaptureWpfWindowWithBackdrop(searchWin, Path.Combine(outputDir, "search-files.png"));
+                    }
+
+                    shotSearchManager.Hide();
+                    await Task.Delay(80);
                 }
-
-                _searchManager.Hide();
-                await Task.Delay(80);
+                finally
+                {
+                    try { if (File.Exists(tempHistoryPath)) File.Delete(tempHistoryPath); } catch { }
+                }
             }
 
             // 4. Redesigned v1.1 Studio — all 5 sections in EN and live-switched RU
@@ -1050,6 +1120,7 @@ public partial class App : Application
                     _monitorService,
                     _windowPositioner,
                     _searchIconCache,
+                    historyStore: null,
                     _logger,
                     Dispatcher);
 
@@ -1402,6 +1473,23 @@ public partial class App : Application
             new("demo-app-termpad", "Text Editor", @"C:\Windows\System32\notepad.exe", SearchResultKind.InstalledApp, ActionType.LaunchApp, "notepad.exe", VectorIconKey: "code", CanPinToWheel: true, CanRunAsAdmin: true),
             new("demo-app-calc", "Calculator", @"C:\Windows\System32\calc.exe", SearchResultKind.InstalledApp, ActionType.LaunchApp, "calc.exe", VectorIconKey: "tools", CanPinToWheel: true)
         ];
+    }
+
+    private sealed class CaptureSampleFileProvider : IFileSearchProvider
+    {
+        public SearchBackendKind Backend => SearchBackendKind.EverythingIpc;
+        public bool IsAvailable() => true;
+
+        public Task<IReadOnlyList<SearchResultItem>> SearchAsync(string query, int maxResults, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<SearchResultItem> items =
+            [
+                new("file-1", "terminal-notes.md", @"C:\Users\Developer\Documents", SearchResultKind.File, ActionType.LaunchApp, @"C:\Users\Developer\Documents\terminal-notes.md", CanPinToWheel: true, CanOpenLocation: true),
+                new("file-2", "CyberLaunch.sln", @"C:\Users\Developer\CyberLaunch", SearchResultKind.File, ActionType.LaunchApp, @"C:\Users\Developer\CyberLaunch\CyberLaunch.sln", CanPinToWheel: true, CanOpenLocation: true),
+                new("folder-1", "Terminals", @"C:\Users\Developer\Tools", SearchResultKind.Folder, ActionType.OpenFolder, @"C:\Users\Developer\Tools\Terminals", CanPinToWheel: true, CanOpenLocation: true)
+            ];
+            return Task.FromResult<IReadOnlyList<SearchResultItem>>(items.Take(maxResults).ToArray());
+        }
     }
 
     private static void CaptureWindowContent(Window window, string filePath)

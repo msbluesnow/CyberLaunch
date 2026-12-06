@@ -49,11 +49,9 @@ public sealed class ParametricLayoutEngineTests
         Assert.True(layout.Origin.Y > 0 && layout.Origin.Y < layout.CanvasSize.Height);
 
         AssertRectInsideCanvas(layout.Hub.BackButtonBounds, layout.CanvasSize);
-        AssertRectInsideCanvas(layout.Hub.SearchButtonBounds, layout.CanvasSize);
+        Assert.Equal(default, layout.Hub.SearchButtonBounds);
         AssertRectInsideCanvas(layout.Hub.SettingsButtonBounds, layout.CanvasSize);
 
-        Assert.False(RectsOverlap(layout.Hub.BackButtonBounds, layout.Hub.SearchButtonBounds));
-        Assert.False(RectsOverlap(layout.Hub.SearchButtonBounds, layout.Hub.SettingsButtonBounds));
         Assert.False(RectsOverlap(layout.Hub.BackButtonBounds, layout.Hub.SettingsButtonBounds));
 
         foreach (var slice in layout.Slices)
@@ -187,18 +185,16 @@ public sealed class ParametricLayoutEngineTests
 
             var hub = layout.Hub;
             Assert.True(hub.IsCircular);
-            Assert.False(RectsOverlap(hub.BackButtonBounds, hub.SearchButtonBounds));
-            Assert.False(RectsOverlap(hub.SearchButtonBounds, hub.SettingsButtonBounds));
+            Assert.Equal(default, hub.SearchButtonBounds);
             Assert.False(RectsOverlap(hub.BackButtonBounds, hub.SettingsButtonBounds));
 
-            foreach (var btn in new[] { hub.BackButtonBounds, hub.SearchButtonBounds, hub.SettingsButtonBounds })
+            foreach (var btn in new[] { hub.BackButtonBounds, hub.SettingsButtonBounds })
             {
                 AssertRectInsideCircle(btn, hub.Center, hub.RadiusDip);
             }
 
-            // Left-to-right ordering: Back < Search < Settings
-            Assert.True(hub.BackButtonBounds.Right <= hub.SearchButtonBounds.X);
-            Assert.True(hub.SearchButtonBounds.Right <= hub.SettingsButtonBounds.X);
+            // Left-to-right ordering: Back < Settings (symmetric 2-button pair)
+            Assert.True(hub.BackButtonBounds.Right <= hub.SettingsButtonBounds.X);
         }
     }
 
@@ -215,7 +211,6 @@ public sealed class ParametricLayoutEngineTests
         });
 
         Assert.Equal(new HitTestResult(HitRegionKind.BackButton, -1), layout.HitTest(RectCenter(layout.Hub.BackButtonBounds)));
-        Assert.Equal(new HitTestResult(HitRegionKind.SearchButton, -1), layout.HitTest(RectCenter(layout.Hub.SearchButtonBounds)));
         Assert.Equal(new HitTestResult(HitRegionKind.SettingsButton, -1), layout.HitTest(RectCenter(layout.Hub.SettingsButtonBounds)));
         Assert.Equal(new HitTestResult(HitRegionKind.CenterHub, -1), layout.HitTest(layout.Origin));
 

@@ -340,7 +340,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             var version = typeof(SettingsViewModel).Assembly.GetName().Version;
-            return version is null ? "1.1.0" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
+            return version is null ? "1.2.0" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
         }
     }
 
@@ -1793,6 +1793,20 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
             if (SearchConfig.UseWindowsSearchFallback != value)
             {
                 SearchConfig.UseWindowsSearchFallback = value;
+                OnPropertyChanged();
+                CommitConfigEdit(recomputeLayout: false);
+            }
+        }
+    }
+
+    public bool SaveSearchHistory
+    {
+        get => SearchConfig.SaveHistory;
+        set
+        {
+            if (SearchConfig.SaveHistory != value)
+            {
+                SearchConfig.SaveHistory = value;
                 OnPropertyChanged();
                 CommitConfigEdit(recomputeLayout: false);
             }

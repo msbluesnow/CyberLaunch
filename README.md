@@ -119,22 +119,23 @@ Configure wheel geometry in **Studio → Layout**:
 
 ## Zero-Idle Hybrid Quick Search
 
-Cyber Launch v1.1.0 adds an ultra-fast, zero-idle-CPU command and file search palette configured in **Studio → Triggers**:
+Cyber Launch v1.2.0 upgrades the zero-idle-CPU command and file search palette configured in **Studio → Triggers**:
 
-- **Intentional Activation (Zero Accidental Triggers)**: Open Quick Search via **dedicated Search global hotkeys** (for example, `Alt+Space`) or by clicking the **magnifying glass button in the wheel's center hub** (or tray menu → **Quick Search...**). Typing while the radial wheel is open will never hijack your workflow accidentally.
-- **Default Mode — Apps, Wheel & System (`< 1 ms`)**:
-  - Searches **installed applications** (Start Menu `.lnk`, Microsoft Store / MSIX packages, Registry App Paths), **your Cyber Launch wheel slices & submenus**, and **built-in system commands**.
-  - Uses a **lazy on-demand index** built only when you first open search — maintaining **0% idle CPU** and zero background polling when closed.
-- **File Search Mode — Prefix `/` or Leading Space**:
-  - Type `/` (default, e.g., `/report.pdf`) or switch to leading space (` query`) in **Studio → Triggers** to search files and folders across all drives.
+- **Click Center `Main` Hub to Search**: At root level, clicking the center **Main** hub (with a subtle `Search` hover cue) immediately opens Quick Search — no extra tiny hub button clutter. You can still configure optional Search global hotkeys or open from tray → **Quick Search...**.
+- **Unified Search + Filter Tabs (`All` | `Apps` | `Files`)**:
+  - Typing searches **both** **installed apps / wheel slices / system commands (`0 ms`)** and **files & folders (`>= 2` characters)** together, with apps ranked on top and files right below.
+  - Switch filter tabs at any time by clicking **`All` | `Apps` | `Files`**, pressing **`Tab`**, or typing `/` (default file prefix) to force file search.
   - **Primary Provider — Everything IPC (`WM_COPYDATA`)**: Queries a running local [Everything](https://www.voidtools.com/) instance directly in **`< 5 ms`** with **`0 MiB` extra RAM** and **no UAC prompt**.
-  - **Optional Fallback — Windows Search `SystemIndex`**: When Everything is not running, Cyber Launch can seamlessly fall back to the built-in Windows Search index.
+  - **Optional Fallback — Windows Search `SystemIndex`**: When Everything is not running, Cyber Launch falls back to the built-in Windows Search index.
+- **Universal Keyboard-Layout Auto-Correction**: Mistyped queries (e.g., typing Russian characters on English layout or vice versa) are dynamically remapped across **all keyboard layouts installed in Windows** (`GetKeyboardLayoutList` / `ToUnicodeEx`) for both apps and file search.
+- **Recent Search History**: When opening Search with an empty query, see up to **5 recently launched items** stored locally in `%LOCALAPPDATA%\CyberLaunch\search-history.json`, complete with a one-click **Clear** button and a toggle in **Studio → Triggers**.
 - **Keyboard Shortcuts & Pinning**:
   - `Enter` — Open selected item
+  - `Tab` — Cycle filter (`All → Apps → Files`)
   - `Shift+Enter` — Run selected item **as Administrator**
   - `Ctrl+Enter` — Open containing folder in File Explorer
   - `+` button — **Pin directly to your Cyber Launch wheel**
-  - `Esc` — Close Quick Search
+  - `Esc` — First clears non-empty query; second press closes Quick Search
 
 ---
 
@@ -143,14 +144,14 @@ Cyber Launch v1.1.0 adds an ultra-fast, zero-idle-CPU command and file search pa
 Both release packages are **self-contained for Windows 11 x64** — the `.NET 8 Windows Desktop` runtime is bundled inside, so no separate runtime download is required.
 
 ### Option 1: Native Windows Installer (`.msi`) — Recommended
-1. Download `CyberLaunch-1.1.0-win-x64.msi` from the **[Latest GitHub Release](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
+1. Download `CyberLaunch-1.2.0-win-x64.msi` from the **[Latest GitHub Release](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
 2. Double-click the `.msi` file and follow the wizard.
    - **Per-user installation**: installs to `%LOCALAPPDATA%\Programs\CyberLaunch` with **no UAC administrator prompt**.
    - Creates a **Start Menu** shortcut (`Cyber Launch`) and a standard entry in **Windows Settings → Apps → Installed apps**.
-   - **Seamless in-place upgrades**: installing `CyberLaunch-1.1.0-win-x64.msi` over an existing `v1.0.0` installation automatically closes the running instance, upgrades binaries in place, and **preserves all user settings** in `%LOCALAPPDATA%\CyberLaunch\` (and removes the `CyberLaunch` auto-start registry entry on full uninstall).
+   - **Seamless in-place upgrades**: installing `CyberLaunch-1.2.0-win-x64.msi` over an existing `v1.0.0`/`v1.1.0` installation automatically closes the running instance, upgrades binaries in place, and **preserves all user settings** in `%LOCALAPPDATA%\CyberLaunch\` (and removes the `CyberLaunch` auto-start registry entry on full uninstall).
 
 ### Option 2: Portable Archive (`.zip`)
-1. Download `CyberLaunch-1.1.0-win-x64-portable.zip` from **[Releases](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
+1. Download `CyberLaunch-1.2.0-win-x64-portable.zip` from **[Releases](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
 2. Extract it to any folder you prefer.
 3. Run `CyberLaunch.App.exe`.
 
@@ -232,7 +233,7 @@ Cyber Launch discovers languages dynamically from JSON files — no compilation 
        "code": "de",
        "nativeName": "Deutsch",
        "englishName": "German",
-       "version": "1.1.0"
+       "version": "1.2.0"
      },
      "strings": {
        "common.ok": "OK",
@@ -260,15 +261,15 @@ dotnet test CyberLaunch.sln -c Release --no-build
 
 ### Build Release Artifacts (`.msi` + Portable `.zip` + `SHA256SUMS.txt`)
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.1.0
+powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.2.0
 ```
 Produces:
-- `artifacts\release\CyberLaunch-1.1.0-win-x64.msi`
-- `artifacts\release\CyberLaunch-1.1.0-win-x64-portable.zip`
+- `artifacts\release\CyberLaunch-1.2.0-win-x64.msi`
+- `artifacts\release\CyberLaunch-1.2.0-win-x64-portable.zip`
 - `artifacts\release\SHA256SUMS.txt`
 
 Optional flags:
-- `-Version <semver>` — release version (default: `1.1.0`)
+- `-Version <semver>` — release version (default: `1.2.0`)
 - `-SkipTests` — skip running `dotnet test` during packaging
 - `-OutputDir <path>` — override the output folder (default: `artifacts\release`)
 

@@ -48,6 +48,7 @@ public sealed class OverlayManager : IDisposable
         ViewModel.VisualStateChanged += OnViewModelVisualStateChanged;
         ViewModel.SubmenuTransitionRequested += OnSubmenuTransitionRequested;
         ViewModel.DismissRequested += OnViewModelDismissRequested;
+        ViewModel.SearchRequested += OnCanvasSearchRequested;
         ViewModel.OpenSettingsRequested += OnViewModelOpenSettingsRequested;
         ViewModel.ActionInvoked += OnViewModelActionInvoked;
         ViewModel.ActionFailed += OnViewModelActionFailed;
@@ -210,6 +211,7 @@ public sealed class OverlayManager : IDisposable
         ViewModel.VisualStateChanged -= OnViewModelVisualStateChanged;
         ViewModel.SubmenuTransitionRequested -= OnSubmenuTransitionRequested;
         ViewModel.DismissRequested -= OnViewModelDismissRequested;
+        ViewModel.SearchRequested -= OnCanvasSearchRequested;
         ViewModel.OpenSettingsRequested -= OnViewModelOpenSettingsRequested;
         ViewModel.ActionInvoked -= OnViewModelActionInvoked;
         ViewModel.ActionFailed -= OnViewModelActionFailed;

@@ -7,6 +7,7 @@ using System.Windows.Media;
 using CyberLaunch.Core.Config;
 using CyberLaunch.Core.Geometry;
 using CyberLaunch.Core.Platform;
+using CyberLaunch.Core.Search;
 
 namespace CyberLaunch.App.Search;
 
@@ -92,7 +93,7 @@ public partial class SearchWindow : Window
         try
         {
             ApplyTheme(theme);
-            _viewModel.Reset();
+            _viewModel.Reset(loadRecent: true);
 
             var hwnd = new WindowInteropHelper(this).EnsureHandle();
             if (_appliedDwmTransitionsDisabled != disableAllAnimations)
@@ -151,7 +152,7 @@ public partial class SearchWindow : Window
         try
         {
             _viewModel.CancelPending();
-            _viewModel.Reset();
+            _viewModel.Reset(loadRecent: false);
             if (wasVisible)
             {
                 Hide();
@@ -211,7 +212,23 @@ public partial class SearchWindow : Window
         {
             case Key.Escape:
                 e.Handled = true;
-                HidePalette();
+                if (!string.IsNullOrEmpty(_viewModel.Query))
+                {
+                    _viewModel.Query = string.Empty;
+                    QueryBox.Focus();
+                    Keyboard.Focus(QueryBox);
+                }
+                else
+                {
+                    HidePalette();
+                }
+                break;
+
+            case Key.Tab:
+                e.Handled = true;
+                _viewModel.CycleScope();
+                QueryBox.Focus();
+                Keyboard.Focus(QueryBox);
                 break;
 
             case Key.Down:
@@ -253,6 +270,38 @@ public partial class SearchWindow : Window
                 ResultsList.ScrollIntoView(selected);
             }
         }
+    }
+
+    private void OnScopeAllClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.SetScope(SearchFilterScope.All);
+        e.Handled = true;
+        QueryBox.Focus();
+        Keyboard.Focus(QueryBox);
+    }
+
+    private void OnScopeAppsClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.SetScope(SearchFilterScope.Apps);
+        e.Handled = true;
+        QueryBox.Focus();
+        Keyboard.Focus(QueryBox);
+    }
+
+    private void OnScopeFilesClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.SetScope(SearchFilterScope.Files);
+        e.Handled = true;
+        QueryBox.Focus();
+        Keyboard.Focus(QueryBox);
+    }
+
+    private void OnClearHistoryClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.ClearHistory();
+        e.Handled = true;
+        QueryBox.Focus();
+        Keyboard.Focus(QueryBox);
     }
 
     private void OnPinClick(object sender, RoutedEventArgs e)

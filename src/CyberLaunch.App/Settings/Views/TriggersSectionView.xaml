@@ -416,6 +416,13 @@
                     </CheckBox>
                 </StackPanel>
 
+                <!-- Search history toggle -->
+                <StackPanel Style="{StaticResource StudioFieldBlockStyle}">
+                    <CheckBox Style="{StaticResource CyberToggleSwitchStyle}" IsChecked="{Binding SaveSearchHistory}">
+                        <TextBlock Text="{loc:Tr studio.triggers.saveSearchHistory}" TextWrapping="Wrap" />
+                    </CheckBox>
+                </StackPanel>
+
                 <!-- Max results -->
                 <StackPanel>
                     <DockPanel>

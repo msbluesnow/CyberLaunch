@@ -299,14 +299,12 @@ public sealed class AdaptivePolygonLayoutTests
     private static void AssertHubButtonsValid(LayoutGeometryResult layout)
     {
         var hub = layout.Hub;
-        RectDip[] buttons = [hub.BackButtonBounds, hub.SearchButtonBounds, hub.SettingsButtonBounds];
+        Assert.Equal(default, hub.SearchButtonBounds);
+        RectDip[] buttons = [hub.BackButtonBounds, hub.SettingsButtonBounds];
 
         Assert.False(RectsOverlap(buttons[0], buttons[1]));
-        Assert.False(RectsOverlap(buttons[1], buttons[2]));
-        Assert.False(RectsOverlap(buttons[0], buttons[2]));
 
         Assert.Equal(new HitTestResult(HitRegionKind.BackButton, -1), layout.HitTest(RectCenter(hub.BackButtonBounds)));
-        Assert.Equal(new HitTestResult(HitRegionKind.SearchButton, -1), layout.HitTest(RectCenter(hub.SearchButtonBounds)));
         Assert.Equal(new HitTestResult(HitRegionKind.SettingsButton, -1), layout.HitTest(RectCenter(hub.SettingsButtonBounds)));
 
         foreach (var btn in buttons)

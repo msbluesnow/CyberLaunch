@@ -68,6 +68,7 @@ public sealed class SearchConfig
     public bool UseEverythingIpc { get; set; } = true;
     public bool UseWindowsSearchFallback { get; set; } = true;
     public int MaxResults { get; set; } = 8;
+    public bool SaveHistory { get; set; } = true;
 
     public SearchConfig Clone() => new()
     {
@@ -76,7 +77,8 @@ public sealed class SearchConfig
         FileSearchPrefix = FileSearchPrefix,
         UseEverythingIpc = UseEverythingIpc,
         UseWindowsSearchFallback = UseWindowsSearchFallback,
-        MaxResults = MaxResults
+        MaxResults = MaxResults,
+        SaveHistory = SaveHistory
     };
 }
 

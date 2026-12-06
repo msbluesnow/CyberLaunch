@@ -86,6 +86,64 @@
             </Setter>
         </Style>
 
+        <Style x:Key="SearchScopeTabStyle" TargetType="RadioButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource Search.DimTextBrush}"/>
+            <Setter Property="FontSize" Value="{DynamicResource Search.SmallFontSize}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd"
+                                CornerRadius="7"
+                                Background="Transparent"
+                                BorderBrush="Transparent"
+                                BorderThickness="1"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Search.RowHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Search.TextBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Search.RowSelectedBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Search.BorderBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Search.AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SearchGhostButtonStyle" TargetType="Button">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource Search.DimTextBrush}"/>
+            <Setter Property="FontSize" Value="{DynamicResource Search.SmallFontSize}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="8,2"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="6" Background="Transparent" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Search.RowHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Search.AccentBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="SearchPinButtonStyle" TargetType="Button">
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -162,15 +220,14 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- Input row -->
-                <Grid Grid.Row="0" Margin="18,14,16,12">
+                <Grid Grid.Row="0" Margin="18,14,18,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
                     <Viewbox Grid.Column="0" Width="20" Height="20" Margin="0,0,12,0" VerticalAlignment="Center">
@@ -205,38 +262,75 @@
                             </TextBlock.Style>
                         </TextBlock>
                     </Grid>
+                </Grid>
 
-                    <Border Grid.Column="2" Margin="12,0,0,0" Padding="9,3" CornerRadius="9"
+                <!-- Scope filter tabs + file backend badge -->
+                <Grid Grid.Row="1" Margin="16,0,16,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Background="#16000000" BorderBrush="{DynamicResource Search.DividerBrush}"
+                            BorderThickness="1" CornerRadius="9" Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource SearchScopeTabStyle}"
+                                         GroupName="SearchFilterScope"
+                                         Content="{Binding FilterAllText}"
+                                         IsChecked="{Binding IsScopeAll, Mode=OneWay}"
+                                         Click="OnScopeAllClick"/>
+                            <RadioButton Style="{StaticResource SearchScopeTabStyle}"
+                                         GroupName="SearchFilterScope"
+                                         Content="{Binding FilterAppsText}"
+                                         IsChecked="{Binding IsScopeApps, Mode=OneWay}"
+                                         Click="OnScopeAppsClick"/>
+                            <RadioButton Style="{StaticResource SearchScopeTabStyle}"
+                                         GroupName="SearchFilterScope"
+                                         Content="{Binding FilterFilesText}"
+                                         IsChecked="{Binding IsScopeFiles, Mode=OneWay}"
+                                         Click="OnScopeFilesClick"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Margin="10,0,0,0" Padding="9,3" CornerRadius="9"
                             BorderThickness="1" VerticalAlignment="Center"
-                            Background="{Binding ModeBackground}" BorderBrush="{Binding ModeBrush}">
+                            Background="{Binding ModeBackground}" BorderBrush="{Binding ModeBrush}"
+                            Visibility="{Binding ShowBackendBadge, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{Binding ModeText}" Foreground="{Binding ModeBrush}"
                                    FontSize="{DynamicResource Search.SmallFontSize}" FontWeight="SemiBold"/>
                     </Border>
-
-                    <Border Grid.Column="3" Margin="8,0,0,0" Padding="8,3" CornerRadius="9"
-                            VerticalAlignment="Center" Background="#14FFFFFF"
-                            Visibility="{Binding ShowPrefixHint, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{Binding PrefixHintText}"
-                                   Foreground="{DynamicResource Search.DimTextBrush}"
-                                   FontSize="{DynamicResource Search.SmallFontSize}"/>
-                    </Border>
                 </Grid>
 
-                <Border Grid.Row="1" Height="1" Background="{DynamicResource Search.DividerBrush}"/>
+                <Border Grid.Row="2" Height="1" Background="{DynamicResource Search.DividerBrush}"/>
 
-                <!-- Results / hint -->
-                <Grid Grid.Row="2">
-                    <ListBox x:Name="ResultsList"
-                             ItemsSource="{Binding Results}"
-                             SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}"
-                             Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}"
-                             Background="Transparent" BorderThickness="0"
-                             Margin="8,6" MaxHeight="360"
-                             Focusable="False"
-                             ItemContainerStyle="{StaticResource SearchResultItemStyle}"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             VirtualizingPanel.IsVirtualizing="True">
+                <!-- Results / recent / hint -->
+                <Grid Grid.Row="3">
+                    <StackPanel>
+                        <DockPanel Margin="18,8,14,2"
+                                   Visibility="{Binding IsShowingRecentHistory, Converter={StaticResource BoolToVis}}">
+                            <Button DockPanel.Dock="Right"
+                                    Style="{StaticResource SearchGhostButtonStyle}"
+                                    Content="{Binding ClearHistoryText}"
+                                    Click="OnClearHistoryClick"/>
+                            <TextBlock Text="{Binding RecentHeaderText}"
+                                       VerticalAlignment="Center"
+                                       FontSize="10"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Search.DimTextBrush}"/>
+                        </DockPanel>
+
+                        <ListBox x:Name="ResultsList"
+                                 ItemsSource="{Binding Results}"
+                                 SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}"
+                                 Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}"
+                                 Background="Transparent" BorderThickness="0"
+                                 Margin="8,6" MaxHeight="340"
+                                 Focusable="False"
+                                 ItemContainerStyle="{StaticResource SearchResultItemStyle}"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 VirtualizingPanel.IsVirtualizing="True">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid>
@@ -286,6 +380,7 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
+                    </StackPanel>
 
                     <TextBlock Text="{Binding HintText}" TextWrapping="Wrap" TextAlignment="Center"
                                Margin="24,22" FontSize="{DynamicResource Search.HintFontSize}"
@@ -304,7 +399,7 @@
                 </Grid>
 
                 <!-- Shortcut footer -->
-                <Border Grid.Row="3" BorderThickness="0,1,0,0" Padding="18,7"
+                <Border Grid.Row="4" BorderThickness="0,1,0,0" Padding="18,7"
                         BorderBrush="{DynamicResource Search.DividerBrush}" Background="#0A000000">
                     <TextBlock Text="{Binding FooterText}"
                                FontSize="{DynamicResource Search.SmallFontSize}"

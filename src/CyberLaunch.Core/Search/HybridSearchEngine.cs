@@ -6,16 +6,18 @@ namespace CyberLaunch.Core.Search;
 /// <summary>
 /// Hybrid launcher search.
 /// <list type="bullet">
-/// <item>Default mode: installed apps + flattened wheel items (incl. submenu children) + the 6 system commands,
-/// fuzzy-scored, deduplicated by normalized target, capped at <see cref="SearchConfig.MaxResults"/>. File providers are
-/// never touched in this mode.</item>
-/// <item>File mode (query starts with <see cref="SearchConfig.FileSearchPrefix"/>): Everything IPC first, then the
-/// Windows Search index, otherwise an "unavailable" hint.</item>
+/// <item><see cref="SearchFilterScope.All"/> (default): searches wheel items, installed apps, and system commands
+/// at 0 ms, plus files/folders via Everything IPC / Windows Search Index once query reaches 2+ characters.</item>
+/// <item><see cref="SearchFilterScope.Apps"/>: apps, wheel items, and system commands only (never touches file providers).</item>
+/// <item><see cref="SearchFilterScope.Files"/> (or prefix <see cref="SearchConfig.FileSearchPrefix"/>): files/folders only.</item>
 /// </list>
+/// Supports layout auto-correction across installed keyboard layouts for both apps and file queries.
 /// </summary>
 public sealed class HybridSearchEngine : IHybridSearchEngine
 {
+    public const int MinUnifiedFileQueryLength = 2;
     public const string HintEmptyApps = "search.emptyApps";
+    public const string HintEmptyUnified = "search.emptyUnified";
     public const string HintEmptyFilesPrompt = "search.emptyFilesPrompt";
     public const string HintFilesUnavailable = "search.filesUnavailableHint";
     public const string HintNoResults = "search.emptyNoResults";
@@ -23,6 +25,7 @@ public sealed class HybridSearchEngine : IHybridSearchEngine
     private readonly IInstalledAppsProvider? _installedApps;
     private readonly IReadOnlyList<IFileSearchProvider> _fileProviders;
     private readonly ILocalizationService? _localization;
+    private readonly IKeyboardLayoutConverter _layoutConverter;
     private readonly object _cacheLock = new();
     private IReadOnlyList<SearchResultItem>? _appCache;
     private bool _forceRefreshOnNextLoad;
@@ -30,11 +33,13 @@ public sealed class HybridSearchEngine : IHybridSearchEngine
     public HybridSearchEngine(
         IInstalledAppsProvider? installedApps = null,
         IReadOnlyList<IFileSearchProvider>? fileProviders = null,
-        ILocalizationService? localization = null)
+        ILocalizationService? localization = null,
+        IKeyboardLayoutConverter? layoutConverter = null)
     {
         _installedApps = installedApps;
         _fileProviders = fileProviders?.Where(p => p is not null).ToArray() ?? [];
         _localization = localization;
+        _layoutConverter = layoutConverter ?? new QwertyCyrillicLayoutConverter();
     }
 
     public bool IsEverythingAvailable =>
@@ -70,7 +75,40 @@ public sealed class HybridSearchEngine : IHybridSearchEngine
             : (false, raw.Trim());
     }
 
-    public async Task<SearchResponse> SearchAsync(string? rawQuery, AppConfig config, CancellationToken cancellationToken = default)
+    public Task<SearchResponse> SearchAsync(string? rawQuery, AppConfig config, CancellationToken cancellationToken = default) =>
+        SearchAsync(rawQuery, config, SearchFilterScope.All, cancellationToken);
+
+    public SearchResponse SearchAppsImmediate(string? rawQuery, AppConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+
+        var raw = rawQuery ?? string.Empty;
+        var search = config.Search ?? new SearchConfig();
+        var maxResults = Math.Clamp(search.MaxResults, ConfigValidator.MinSearchResults, ConfigValidator.MaxSearchResults);
+        var (hasFilePrefix, effective) = ParseQuery(raw, search.FileSearchPrefix);
+
+        if (hasFilePrefix || effective.Length == 0)
+        {
+            return new SearchResponse(raw, effective, hasFilePrefix, SearchBackendKind.AppsAndMenu, [], HintEmptyApps, SearchFilterScope.Apps);
+        }
+
+        var variants = ExpandQueryVariants(effective);
+        var results = SearchAppsAndMenu(variants, config, maxResults);
+        return new SearchResponse(
+            raw,
+            effective,
+            IsFileMode: false,
+            SearchBackendKind.AppsAndMenu,
+            results,
+            results.Count == 0 ? HintNoResults : null,
+            SearchFilterScope.Apps);
+    }
+
+    public async Task<SearchResponse> SearchAsync(
+        string? rawQuery,
+        AppConfig config,
+        SearchFilterScope scope,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(config);
         cancellationToken.ThrowIfCancellationRequested();
@@ -78,33 +116,107 @@ public sealed class HybridSearchEngine : IHybridSearchEngine
         var raw = rawQuery ?? string.Empty;
         var search = config.Search ?? new SearchConfig();
         var maxResults = Math.Clamp(search.MaxResults, ConfigValidator.MinSearchResults, ConfigValidator.MaxSearchResults);
-        var (isFileMode, effective) = ParseQuery(raw, search.FileSearchPrefix);
-
-        if (isFileMode)
-        {
-            return await SearchFilesAsync(raw, effective, search, maxResults, cancellationToken).ConfigureAwait(false);
-        }
+        var (hasFilePrefix, effective) = ParseQuery(raw, search.FileSearchPrefix);
+        var effectiveScope = hasFilePrefix ? SearchFilterScope.Files : scope;
 
         if (effective.Length == 0)
         {
-            return new SearchResponse(raw, effective, false, SearchBackendKind.AppsAndMenu, [], HintEmptyApps);
+            if (effectiveScope == SearchFilterScope.Files)
+            {
+                var predicted = PredictFileBackend(search);
+                return new SearchResponse(raw, effective, true, predicted, [], HintEmptyFilesPrompt, SearchFilterScope.Files);
+            }
+
+            return new SearchResponse(
+                raw,
+                effective,
+                false,
+                SearchBackendKind.AppsAndMenu,
+                [],
+                effectiveScope == SearchFilterScope.All ? HintEmptyUnified : HintEmptyApps,
+                effectiveScope);
         }
 
-        var results = SearchAppsAndMenu(effective, config, maxResults);
+        var variants = ExpandQueryVariants(effective);
+
+        if (effectiveScope == SearchFilterScope.Apps)
+        {
+            var appOnlyResults = SearchAppsAndMenu(variants, config, maxResults);
+            return new SearchResponse(
+                raw,
+                effective,
+                false,
+                SearchBackendKind.AppsAndMenu,
+                appOnlyResults,
+                appOnlyResults.Count == 0 ? HintNoResults : null,
+                SearchFilterScope.Apps);
+        }
+
+        if (effectiveScope == SearchFilterScope.Files)
+        {
+            return await SearchFilesOnlyAsync(raw, effective, variants, search, maxResults, cancellationToken).ConfigureAwait(false);
+        }
+
+        // Unified All scope: fast local apps/wheel/system on top + deduplicated files below (once >= 2 chars).
+        var appResults = SearchAppsAndMenu(variants, config, maxResults);
+        if (effective.Length < MinUnifiedFileQueryLength)
+        {
+            return new SearchResponse(
+                raw,
+                effective,
+                false,
+                SearchBackendKind.AppsAndMenu,
+                appResults,
+                appResults.Count == 0 ? HintNoResults : null,
+                SearchFilterScope.All);
+        }
+
+        var (fileBackend, fileResults) = await SearchFilesWithLayoutFallbackAsync(variants, search, maxResults, cancellationToken).ConfigureAwait(false);
+        var merged = MergeAppsAndFiles(appResults, fileResults, maxResults);
+        var backendUsed = fileResults.Count > 0 ? fileBackend : SearchBackendKind.AppsAndMenu;
+
         return new SearchResponse(
             raw,
             effective,
-            false,
-            SearchBackendKind.AppsAndMenu,
-            results,
-            results.Count == 0 ? HintNoResults : null);
+            IsFileMode: false,
+            backendUsed,
+            merged,
+            merged.Count == 0 ? HintNoResults : null,
+            SearchFilterScope.All);
     }
 
     // ------------------------------------------------------------------------------------------
-    // Default (apps + menu + system) mode
+    // Apps + Menu + System matching (with layout variants)
     // ------------------------------------------------------------------------------------------
 
-    private IReadOnlyList<SearchResultItem> SearchAppsAndMenu(string query, AppConfig config, int maxResults)
+    private IReadOnlyList<string> ExpandQueryVariants(string effectiveQuery)
+    {
+        var expanded = _layoutConverter.ExpandAcrossInstalledLayouts(effectiveQuery);
+        if (expanded is null || expanded.Count == 0)
+        {
+            return [effectiveQuery];
+        }
+
+        var list = new List<string>(expanded.Count + 1);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (seen.Add(effectiveQuery))
+        {
+            list.Add(effectiveQuery);
+        }
+
+        foreach (var variant in expanded)
+        {
+            if (!string.IsNullOrWhiteSpace(variant) && seen.Add(variant))
+            {
+                list.Add(variant);
+            }
+        }
+
+        return list;
+    }
+
+    private IReadOnlyList<SearchResultItem> SearchAppsAndMenu(IReadOnlyList<string> variants, AppConfig config, int maxResults)
     {
         var best = new Dictionary<string, (SearchResultItem Item, int KindRank)>(StringComparer.Ordinal);
 
@@ -132,7 +244,7 @@ public sealed class HybridSearchEngine : IHybridSearchEngine
 
         foreach (var slice in FlattenWheel(config.RootMenu))
         {
-            var score = ScoreItem(query, slice);
+            var score = ScoreItemVariants(variants, slice);
             if (score > 0.0)
             {
                 Consider(slice, kindRank: 0, score + 2.0);
@@ -141,12 +253,13 @@ public sealed class HybridSearchEngine : IHybridSearchEngine
 
         foreach (var app in GetInstalledApps())
         {
-            Consider(app, kindRank: 1, ScoreItem(query, app));
+            Consider(app, kindRank: 1, ScoreItemVariants(variants, app));
         }
 
         foreach (var command in BuildSystemCommands())
         {
-            Consider(command, kindRank: 2, Math.Max(ScoreItem(query, command), FuzzyMatcher.Score(query, command.Target) * 0.9));
+            var targetBest = ScoreStringVariants(variants, command.Target) * 0.9;
+            Consider(command, kindRank: 2, Math.Max(ScoreItemVariants(variants, command), targetBest));
         }
 
         return best.Values
@@ -158,12 +271,122 @@ public sealed class HybridSearchEngine : IHybridSearchEngine
             .ToArray();
     }
 
-    private static double ScoreItem(string query, SearchResultItem item)
+    private static double ScoreItemVariants(IReadOnlyList<string> variants, SearchResultItem item)
     {
-        var titleScore = FuzzyMatcher.Score(query, item.Title);
+        var best = 0.0;
         var fileName = SafeFileNameWithoutExtension(item.Target);
-        var targetScore = string.IsNullOrEmpty(fileName) ? 0.0 : FuzzyMatcher.Score(query, fileName) * 0.8;
-        return Math.Max(titleScore, targetScore);
+        for (var i = 0; i < variants.Count; i++)
+        {
+            var q = variants[i];
+            var rawBonus = i == 0 ? 1.0 : 0.0;
+            var titleScore = FuzzyMatcher.Score(q, item.Title);
+            if (titleScore > 0.0)
+            {
+                best = Math.Max(best, titleScore + rawBonus);
+            }
+
+            if (!string.IsNullOrEmpty(fileName))
+            {
+                var targetScore = FuzzyMatcher.Score(q, fileName) * 0.8;
+                if (targetScore > 0.0)
+                {
+                    best = Math.Max(best, targetScore + rawBonus);
+                }
+            }
+        }
+
+        return best;
+    }
+
+    private static double ScoreStringVariants(IReadOnlyList<string> variants, string candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return 0.0;
+        }
+
+        var best = 0.0;
+        for (var i = 0; i < variants.Count; i++)
+        {
+            var score = FuzzyMatcher.Score(variants[i], candidate);
+            if (score > 0.0)
+            {
+                best = Math.Max(best, score + (i == 0 ? 1.0 : 0.0));
+            }
+        }
+
+        return best;
+    }
+
+    private static IReadOnlyList<SearchResultItem> MergeAppsAndFiles(
+        IReadOnlyList<SearchResultItem> appResults,
+        IReadOnlyList<SearchResultItem> fileResults,
+        int maxResults)
+    {
+        var existingKeys = new HashSet<string>(StringComparer.Ordinal);
+        var existingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var app in appResults)
+        {
+            existingKeys.Add(NormalizeTargetKey(app));
+            if (!string.IsNullOrWhiteSpace(app.Target))
+            {
+                existingPaths.Add(app.Target.Trim().Trim('"').Replace('/', '\\').TrimEnd('\\'));
+            }
+        }
+
+        var dedupedFiles = new List<SearchResultItem>(fileResults.Count);
+        foreach (var file in fileResults)
+        {
+            var key = NormalizeTargetKey(file);
+            var normPath = (file.Target ?? string.Empty).Trim().Trim('"').Replace('/', '\\').TrimEnd('\\');
+            if (existingKeys.Contains(key) || (normPath.Length > 0 && existingPaths.Contains(normPath)))
+            {
+                continue;
+            }
+
+            existingKeys.Add(key);
+            if (normPath.Length > 0)
+            {
+                existingPaths.Add(normPath);
+            }
+
+            dedupedFiles.Add(file);
+        }
+
+        if (dedupedFiles.Count == 0)
+        {
+            return appResults.Take(maxResults).ToArray();
+        }
+
+        if (appResults.Count == 0)
+        {
+            return dedupedFiles.Take(maxResults).ToArray();
+        }
+
+        int appSlots;
+        if (appResults.Count + dedupedFiles.Count <= maxResults)
+        {
+            appSlots = appResults.Count;
+        }
+        else
+        {
+            var reservedFileSlots = Math.Min(dedupedFiles.Count, Math.Max(2, maxResults / 2));
+            appSlots = Math.Min(appResults.Count, maxResults - reservedFileSlots);
+        }
+
+        var merged = new List<SearchResultItem>(maxResults);
+        for (var i = 0; i < appSlots; i++)
+        {
+            merged.Add(appResults[i]);
+        }
+
+        for (var i = 0; i < dedupedFiles.Count && merged.Count < maxResults; i++)
+        {
+            merged.Add(dedupedFiles[i]);
+        }
+
+        return merged;
     }
 
     private IEnumerable<SearchResultItem> FlattenWheel(MenuNode? root)
@@ -311,12 +534,22 @@ public sealed class HybridSearchEngine : IHybridSearchEngine
     // File mode
     // ------------------------------------------------------------------------------------------
 
-    private async Task<SearchResponse> SearchFilesAsync(
-        string raw,
-        string effective,
-        SearchConfig search,
-        int maxResults,
-        CancellationToken cancellationToken)
+    private SearchBackendKind PredictFileBackend(SearchConfig search)
+    {
+        if (search.UseEverythingIpc && FindProvider(SearchBackendKind.EverythingIpc) is { } everything && SafeIsAvailable(everything))
+        {
+            return SearchBackendKind.EverythingIpc;
+        }
+
+        if (search.UseWindowsSearchFallback && FindProvider(SearchBackendKind.WindowsSearchIndex) is { } windows && SafeIsAvailable(windows))
+        {
+            return SearchBackendKind.WindowsSearchIndex;
+        }
+
+        return SearchBackendKind.None;
+    }
+
+    private IReadOnlyList<IFileSearchProvider> GetOrderedFileProviders(SearchConfig search)
     {
         var candidates = new List<IFileSearchProvider>(2);
         if (search.UseEverythingIpc && FindProvider(SearchBackendKind.EverythingIpc) is { } everything && SafeIsAvailable(everything))
@@ -329,34 +562,83 @@ public sealed class HybridSearchEngine : IHybridSearchEngine
             candidates.Add(windows);
         }
 
-        if (effective.Length < 1)
-        {
-            var backend = candidates.Count > 0 ? candidates[0].Backend : SearchBackendKind.None;
-            return new SearchResponse(raw, effective, true, backend, [], HintEmptyFilesPrompt);
-        }
+        return candidates;
+    }
 
+    private async Task<SearchResponse> SearchFilesOnlyAsync(
+        string raw,
+        string effective,
+        IReadOnlyList<string> variants,
+        SearchConfig search,
+        int maxResults,
+        CancellationToken cancellationToken)
+    {
+        var (backend, results) = await SearchFilesWithLayoutFallbackAsync(variants, search, maxResults, cancellationToken).ConfigureAwait(false);
+        var hintKey = backend == SearchBackendKind.None
+            ? HintFilesUnavailable
+            : results.Count == 0 ? HintNoResults : null;
+
+        return new SearchResponse(
+            raw,
+            effective,
+            IsFileMode: true,
+            backend,
+            results,
+            hintKey,
+            SearchFilterScope.Files);
+    }
+
+    private async Task<(SearchBackendKind Backend, IReadOnlyList<SearchResultItem> Results)> SearchFilesWithLayoutFallbackAsync(
+        IReadOnlyList<string> variants,
+        SearchConfig search,
+        int maxResults,
+        CancellationToken cancellationToken)
+    {
+        var candidates = GetOrderedFileProviders(search);
         foreach (var provider in candidates)
         {
-            IReadOnlyList<SearchResultItem>? found;
-            try
+            var providerSucceeded = false;
+            IReadOnlyList<SearchResultItem> collected = [];
+
+            foreach (var variant in variants)
             {
-                found = await provider.SearchAsync(effective, maxResults, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch
-            {
-                // Provider failed at runtime (e.g. Everything closed mid-query) -> fall through to the next backend.
-                continue;
+                if (string.IsNullOrWhiteSpace(variant))
+                {
+                    continue;
+                }
+
+                IReadOnlyList<SearchResultItem>? found;
+                try
+                {
+                    found = await provider.SearchAsync(variant, maxResults, cancellationToken).ConfigureAwait(false);
+                    providerSucceeded = true;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Provider failed at runtime (e.g. Everything closed mid-query) -> fall through to the next backend.
+                    providerSucceeded = false;
+                    break;
+                }
+
+                var filtered = (found ?? []).Where(r => r is not null).Take(maxResults).ToArray();
+                if (filtered.Length > 0)
+                {
+                    collected = filtered;
+                    break;
+                }
             }
 
-            var results = (found ?? []).Where(r => r is not null).Take(maxResults).ToArray();
-            return new SearchResponse(raw, effective, true, provider.Backend, results, results.Length == 0 ? HintNoResults : null);
+            if (providerSucceeded)
+            {
+                return (provider.Backend, collected);
+            }
         }
 
-        return new SearchResponse(raw, effective, true, SearchBackendKind.None, [], HintFilesUnavailable);
+        return (SearchBackendKind.None, []);
     }
 
     private IFileSearchProvider? FindProvider(SearchBackendKind backend) =>

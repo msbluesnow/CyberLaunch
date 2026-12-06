@@ -75,6 +75,7 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
     public event EventHandler? VisualStateChanged;
     public event EventHandler<bool>? SubmenuTransitionRequested;
     public event EventHandler? DismissRequested;
+    public event EventHandler? SearchRequested;
     public event EventHandler<OpenSettingsRequestedEventArgs>? OpenSettingsRequested;
     public event EventHandler<ActionExecutionResult>? ActionInvoked;
     public event EventHandler<ActionFailedEventArgs>? ActionFailed;
@@ -144,6 +145,10 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
         if (_session.CanGoBack)
         {
             GoBack();
+        }
+        else if (_config.Search.Enabled)
+        {
+            SearchRequested?.Invoke(this, EventArgs.Empty);
         }
         else
         {

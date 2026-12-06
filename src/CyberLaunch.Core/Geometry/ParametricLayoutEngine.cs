@@ -255,7 +255,7 @@ public sealed class ParametricLayoutEngine : IParametricLayoutEngine
             RadiusDip = radius,
             Bounds = new RectDip(origin.X - radius, origin.Y - radius, radius * 2.0, radius * 2.0),
             BackButtonBounds = buttons.Back,
-            SearchButtonBounds = buttons.Search,
+            SearchButtonBounds = default,
             SettingsButtonBounds = buttons.Settings
         };
     }
@@ -564,7 +564,7 @@ public sealed class ParametricLayoutEngine : IParametricLayoutEngine
             RadiusDip = inradius,
             Bounds = bounds,
             BackButtonBounds = buttons.Back,
-            SearchButtonBounds = buttons.Search,
+            SearchButtonBounds = default,
             SettingsButtonBounds = buttons.Settings,
             PolygonVertices = poly,
             CornerRadiusDip = Math.Min(corner, inradius * 0.5)
@@ -576,34 +576,30 @@ public sealed class ParametricLayoutEngine : IParametricLayoutEngine
     // ------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Lays out Back (left), Search (center) and Settings (right) as one horizontal row of equal squares, preferring the
-    /// lower half of the hub. Buttons never overlap, never cover the hub center (so the center stays a CenterHub hit),
-    /// and every button corner (plus a 1 DIP safety margin) lies inside the hub shape.
+    /// Lays out Back (left) and Settings (right) as one symmetric horizontal pair, preferring the lower half of the hub.
+    /// Buttons never overlap, never cover the hub center (so clicking the center hub opens Quick Search cleanly),
+    /// and every button corner (plus a safety margin) lies inside the hub shape.
     /// </summary>
-    private static (RectDip Back, RectDip Search, RectDip Settings) FitHubButtons(
+    private static (RectDip Back, RectDip Settings) FitHubButtons(
         PointDip center,
         double inscribedRadius,
         Func<PointDip, bool> contains)
     {
         const double centerClearance = 2.0;
         var r = Math.Max(1.0, inscribedRadius);
-        var maxSize = Math.Clamp(r * 0.34, 10.0, 22.0);
+        var maxSize = Math.Clamp(r * 0.36, 10.0, 22.0);
         double[] lowerFracs = [0.40, 0.34, 0.28, 0.22, 0.16, 0.10];
         double[] upperFracs = [-0.30, -0.40, -0.22, -0.50, -0.16];
 
-        bool TryRow(double s, double rowCenterY, double safety, out (RectDip, RectDip, RectDip) row)
+        bool TryRow(double s, double rowCenterY, double safety, out (RectDip Back, RectDip Settings) row)
         {
-            var gap = Math.Max(1.5, s * 0.25);
-            var pitch = s + gap;
-            var rects = new RectDip[3];
-            for (var i = 0; i < 3; i++)
-            {
-                var cx = center.X + ((i - 1) * pitch);
-                rects[i] = new RectDip(cx - (s * 0.5), rowCenterY - (s * 0.5), s, s);
-            }
+            var gap = Math.Max(2.0, s * 0.32);
+            var halfPitch = (s + gap) * 0.5;
+            var leftRect = new RectDip(center.X - halfPitch - (s * 0.5), rowCenterY - (s * 0.5), s, s);
+            var rightRect = new RectDip(center.X + halfPitch - (s * 0.5), rowCenterY - (s * 0.5), s, s);
+            row = (leftRect, rightRect);
 
-            row = (rects[0], rects[1], rects[2]);
-            foreach (var rect in rects)
+            foreach (var rect in new[] { leftRect, rightRect })
             {
                 if (!contains(new PointDip(rect.X - safety, rect.Y - safety))
                     || !contains(new PointDip(rect.Right + safety, rect.Y - safety))
@@ -646,9 +642,8 @@ public sealed class ParametricLayoutEngine : IParametricLayoutEngine
         var tiny = Math.Max(1.0, r * 0.2);
         var y = center.Y + (r * 0.25);
         return (
-            new RectDip(center.X - (tiny * 1.75), y, tiny, tiny),
-            new RectDip(center.X - (tiny * 0.5), y, tiny, tiny),
-            new RectDip(center.X + (tiny * 0.75), y, tiny, tiny));
+            new RectDip(center.X - (tiny * 1.25), y, tiny, tiny),
+            new RectDip(center.X + (tiny * 0.25), y, tiny, tiny));
     }
 
     // ------------------------------------------------------------------------------------------
