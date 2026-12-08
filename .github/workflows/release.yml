@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Semantic version to build and release (e.g. 1.1.0)'
+        description: 'Semantic version to build and release (e.g. 1.2.0)'
         required: false
         default: ''
         type: string
@@ -40,8 +40,13 @@ jobs:
 
           $skip = 'false'
           if ($env:EVENT_NAME -eq 'push') {
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            $PSNativeCommandUseErrorActionPreference = $false
             $assetCountText = & gh release view $tag --repo "${{ github.repository }}" --json assets --jq '.assets | length' 2>$null
-            if ($LASTEXITCODE -eq 0 -and [int]$assetCountText -ge 2) {
+            $ghExit = $LASTEXITCODE
+            $ErrorActionPreference = $prevEap
+            if ($ghExit -eq 0 -and [int]$assetCountText -ge 2) {
               Write-Host "Release $tag already has $assetCountText attached assets; skipping duplicate build/upload."
               $skip = 'true'
             }
@@ -50,6 +55,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "skip=$skip" >> $env:GITHUB_OUTPUT
+          exit 0
 
       - name: Checkout repository
         if: steps.meta.outputs.skip != 'true'
