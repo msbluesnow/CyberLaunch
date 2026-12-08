@@ -5,6 +5,19 @@ All notable changes to **Cyber Launch** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-08
+
+### Added
+- **Main-Hub Click Opens Quick Search**: Clicking anywhere on the root **Main** center hub (except `⚙`) opens Quick Search with a subtle hover rim glow, hand cursor, and localized `Search` / `Поиск` cue; submenu centers continue navigating Back.
+- **Unified Search + Filter Tabs (`All` | `Apps` | `Files`)**: Default `All` scope searches apps, wheel slices, and system commands immediately (`0 ms` Phase-1) and merges Everything IPC / Windows Search Index file results below from 2+ characters (`80 ms` debounced Phase-2). Switch tabs by click, `Tab`, or `/` file prefix.
+- **Universal Windows Keyboard-Layout Auto-Correction**: `WindowsKeyboardLayoutConverter` dynamically remaps mistyped queries across **all keyboard layouts installed in Windows** (`GetKeyboardLayoutList`, `VkKeyScanExW`, `MapVirtualKeyExW`, `ToUnicodeEx` with `0x04` non-mutating flag) for both apps and file queries.
+- **Local Recent Search History**: Displays up to 5 recently launched items when the search box is empty (`%LOCALAPPDATA%\CyberLaunch\search-history.json`), with a **Clear** button and a toggle in **Studio → Triggers** (`SaveHistory`).
+- **2-Step `Esc` in Quick Search**: Clears non-empty queries first while keeping focus in the input box; closes the palette on empty query.
+
+### Changed
+- **Centered Hub Chrome**: Removed the redundant tiny magnifying-glass button inside the center hub and centered the Settings (`⚙`) button horizontally on root menus.
+- **Live Result Badge Localization**: Switching language in Studio now immediately refreshes result kind badges (`App` / `Wheel` / `File` / `Folder` ↔ `Программа` / `Колесо` / `Файл` / `Папка`).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
@@ -32,5 +45,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dynamic JSON Localization**: Bundled `en` and `ru` locales with runtime hot-reload and custom JSON locale discovery.
 - **Per-User WiX v5 `.msi` Installer & Portable `.zip`**: Self-contained `.NET 8` Windows x64 distribution with `SHA256SUMS.txt`.
 
+[1.2.0]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.2.0
 [1.1.0]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.1.0
 [1.0.0]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.0.0

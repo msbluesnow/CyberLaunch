@@ -1078,15 +1078,7 @@ public partial class App : Application
                 themePresetIndex: 0,
                 Path.Combine(outputDir, "overlay-circular-6.png"));
 
-            // 2. AdaptivePolygon showcases (4 = 2x2 Square, 6 = Hexagonal Honeycomb, 8 = 3x3 Square Grid)
-            await CaptureWheelSampleAsync(
-                demoConfig,
-                LayoutMode.AdaptivePolygon,
-                sliceCount: 4,
-                cornerRadius: 8,
-                themePresetIndex: 0,
-                Path.Combine(outputDir, "overlay-poly-4.png"));
-
+            // 2. AdaptivePolygon showcases (6 = Hexagonal Honeycomb, 8 = 3x3 Square Grid)
             await CaptureWheelSampleAsync(
                 demoConfig,
                 LayoutMode.AdaptivePolygon,
@@ -1103,7 +1095,7 @@ public partial class App : Application
                 themePresetIndex: 1,
                 Path.Combine(outputDir, "overlay-poly-8.png"));
 
-            // 3. SearchWindow (clean synthetic apps + wheel + system command matches)
+            // 3. SearchWindow (unified All | Apps | Files showcase with synthetic items)
             if (_shellLauncher is not null && _searchIconCache is not null && _windowPositioner is not null)
             {
                 var searchCfg = demoConfig.DeepClone();
@@ -1111,8 +1103,9 @@ public partial class App : Application
                 searchCfg.Theme = BuiltInPresets.ThemePresets[0].Theme.Clone();
                 var demoEngine = new HybridSearchEngine(
                     new DemoInstalledAppsProvider(),
-                    [],
-                    _localizationService);
+                    [new CaptureSampleFileProvider()],
+                    _localizationService,
+                    _keyboardLayoutConverter);
                 using var demoSearchManager = new SearchManager(
                     searchCfg,
                     demoEngine,
@@ -1136,7 +1129,8 @@ public partial class App : Application
                         await Task.Delay(50);
                     }
 
-                    await Task.Delay(120);
+                    // Allow Phase-2 file results to finish merging into the unified list.
+                    await Task.Delay(320);
                     CaptureWpfWindowWithBackdrop(searchWin, Path.Combine(outputDir, "search-apps.png"));
                 }
 
