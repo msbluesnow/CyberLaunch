@@ -144,14 +144,14 @@
 Оба варианта поставки полностью **автономны для Windows 11 x64** — среда выполнения `.NET 8 Windows Desktop` уже включена внутрь, ничего дополнительно скачивать не нужно.
 
 ### Вариант 1: Нативный установщик Windows (`.msi`) — рекомендуется
-1. Скачайте `CyberLaunch-1.2.0-win-x64.msi` со страницы **[последнего релиза на GitHub](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
+1. Скачайте `CyberLaunch-1.2.1-win-x64.msi` со страницы **[последнего релиза на GitHub](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
 2. Запустите `.msi` и пройдите мастер установки.
    - **Установка для текущего пользователя (`perUser`)**: устанавливается в `%LOCALAPPDATA%\Programs\CyberLaunch` **без запроса прав администратора (UAC)**.
    - Создаёт ярлык **Cyber Launch** в меню «Пуск» и стандартную запись в **Параметры Windows → Приложения → Установленные приложения**.
-   - **Бесшовное обновление поверх v1.0.0 / v1.1.0**: запуск `CyberLaunch-1.2.0-win-x64.msi` поверх предыдущей версии автоматически закрывает работающий экземпляр, обновляет приложение и **сохраняет все пользовательские настройки** в `%LOCALAPPDATA%\CyberLaunch\` (а при полном удалении очищает запись автозапуска `CyberLaunch`).
+   - **Бесшовное обновление поверх v1.0.0 / v1.1.0 / v1.2.0**: запуск `CyberLaunch-1.2.1-win-x64.msi` поверх предыдущей версии автоматически закрывает работающий экземпляр, обновляет приложение и **сохраняет все пользовательские настройки** в `%LOCALAPPDATA%\CyberLaunch\` (а при полном удалении очищает запись автозапуска `CyberLaunch`).
 
 ### Вариант 2: Портативный архив (`.zip`)
-1. Скачайте `CyberLaunch-1.2.0-win-x64-portable.zip` со страницы **[релизов](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
+1. Скачайте `CyberLaunch-1.2.1-win-x64-portable.zip` со страницы **[релизов](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
 2. Распакуйте архив в любую удобную папку.
 3. Запустите `CyberLaunch.App.exe`.
 
@@ -233,7 +233,7 @@ Cyber Launch динамически подгружает языки из JSON-ф
        "code": "de",
        "nativeName": "Deutsch",
        "englishName": "German",
-       "version": "1.2.0"
+       "version": "1.2.1"
      },
      "strings": {
        "common.ok": "OK",
@@ -261,15 +261,15 @@ dotnet test CyberLaunch.sln -c Release --no-build
 
 ### Сборка релизных артефактов (`.msi` + портативный `.zip` + `SHA256SUMS.txt`)
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.2.0
+powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.2.1
 ```
 Создаёт:
-- `artifacts\release\CyberLaunch-1.2.0-win-x64.msi`
-- `artifacts\release\CyberLaunch-1.2.0-win-x64-portable.zip`
+- `artifacts\release\CyberLaunch-1.2.1-win-x64.msi`
+- `artifacts\release\CyberLaunch-1.2.1-win-x64-portable.zip`
 - `artifacts\release\SHA256SUMS.txt`
 
 Дополнительные параметры:
-- `-Version <версия>` — версия релиза (по умолчанию: `1.2.0`)
+- `-Version <версия>` — версия релиза (по умолчанию: `1.2.1`)
 - `-SkipTests` — пропустить запуск `dotnet test` при сборке релиза
 - `-OutputDir <путь>` — задать другую папку для артефактов (по умолчанию: `artifacts\release`)
 

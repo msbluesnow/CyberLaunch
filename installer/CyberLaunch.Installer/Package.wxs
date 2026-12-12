@@ -3,7 +3,7 @@
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
   <?ifndef AppVersion?>
-    <?define AppVersion = "1.2.0" ?>
+    <?define AppVersion = "1.2.1" ?>
   <?endif?>
 
   <Package Name="Cyber Launch"

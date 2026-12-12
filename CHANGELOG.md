@@ -5,6 +5,19 @@ All notable changes to **Cyber Launch** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-12
+
+### Fixed
+- **Activation & Win-Key Reliability**:
+  - Reliable foreground activation when no active window is focused (Desktop, Taskbar, `Win+D`, `GetForegroundWindow() == 0`) and smart `Toggle()` recovery when an unfocused overlay or search palette is still visible.
+  - Isolated `WH_KEYBOARD_LL` and `WH_MOUSE_LL` on dedicated zero-idle Win32 message-pump threads, added mechanical switch-bounce debounce (`140 ms`), pre-held modifier/mouse-button chord checks, automatic hook reinstallation on session unlock/resume (`SessionSwitch` / `PowerModeChanged`), and `DisplaySettingsChanged` handling.
+- **Window Lifecycle & Stability**:
+  - Prevented crashes after `Alt+F4`/window close (`OnClosing` hides pooled windows instead of permanently closing them) and guarded against minimized states and stale `OnDeactivated` races.
+  - Fixed `SearchViewModel` `CancellationTokenSource` disposal race, `EverythingIpcProvider` timeout fallback to Windows Search with backoff, `IconExtractor` COM initialization on background threads, `InstalledAppsProvider` STA join timeout, and async `RestartExplorer`.
+
+### Performance
+- Eliminated aggressive working-set eviction below `68 MiB` on every overlay close, added startup root-icon prewarming, removed redundant icon-cache clears and duplicate disk writes in Studio (`250 ms` debounced save), cached `CyberOverlayCanvas` geometries and theme palette, cached `WSearch` service status for `10 s`, and switched `FileLogger` to batched async writes with `2 MiB` rotation.
+
 ## [1.2.0] - 2026-12-08
 
 ### Added
@@ -45,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dynamic JSON Localization**: Bundled `en` and `ru` locales with runtime hot-reload and custom JSON locale discovery.
 - **Per-User WiX v5 `.msi` Installer & Portable `.zip`**: Self-contained `.NET 8` Windows x64 distribution with `SHA256SUMS.txt`.
 
+[1.2.1]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.2.1
 [1.2.0]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.2.0
 [1.1.0]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.1.0
 [1.0.0]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.0.0

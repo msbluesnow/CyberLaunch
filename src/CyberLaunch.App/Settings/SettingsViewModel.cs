@@ -340,7 +340,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             var version = typeof(SettingsViewModel).Assembly.GetName().Version;
-            return version is null ? "1.2.0" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
+            return version is null ? "1.2.1" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
         }
     }
 
