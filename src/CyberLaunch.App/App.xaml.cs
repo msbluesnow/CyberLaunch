@@ -35,11 +35,11 @@ public partial class App : Application
     private const string WakeEventName = @"Local\CyberLaunch_Wake_Event";
     private const int WmHotkey = 0x0312;
     private const int WmDisplayChange = 0x007E;
+    private const long IdleMemoryTrimThresholdBytes = 68L * 1024L * 1024L;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetProcessWorkingSetSize(nint hProcess, nint dwMinimumWorkingSetSize, nint dwMaximumWorkingSetSize);
 
-    private readonly HashSet<OverlayWindow> _observedOverlayWindows = [];
     private Mutex? _singleInstanceMutex;
     private EventWaitHandle? _wakeEvent;
     private RegisteredWaitHandle? _wakeWaitHandle;
@@ -73,6 +73,8 @@ public partial class App : Application
     private TrayIconController? _trayIconController;
     private HwndSource? _messageWindow;
     private SettingsWindow? _settingsWindow;
+    private DispatcherTimer? _configSaveTimer;
+    private AppConfig? _pendingConfigSave;
 
     private string _registeredHotkeysSignature = string.Empty;
     private IReadOnlyList<HotkeyRegistrationResult> _lastHotkeyResults = [];
@@ -80,6 +82,8 @@ public partial class App : Application
     private bool _hotkeysPausedForRecording;
     private bool? _lastAutoStartEnabled;
     private bool _isAutomationMode;
+    private bool _idleTrimScheduled;
+    private bool _idleTrimForcePending;
     private bool _cleanedUp;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -132,7 +136,10 @@ public partial class App : Application
 
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledDomainException;
         DispatcherUnhandledException += OnDispatcherUnhandledException;
+        SessionEnding += OnSessionEnding;
         SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.DisplaySettingsChanged += OnSystemDisplaySettingsChanged;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         try
         {
@@ -200,7 +207,8 @@ public partial class App : Application
                 Dispatcher);
             _overlayManager.OpenSettingsRequested += OnOverlayOpenSettingsRequested;
             _overlayManager.SearchRequested += OnOverlaySearchRequested;
-            _overlayManager.ActionInvoked += (_, _) => ScheduleIdleMemoryTrim();
+            _overlayManager.Hidden += OnOverlayHidden;
+            _overlayManager.ActionInvoked += OnOverlayActionInvoked;
             _overlayManager.ActionFailed += OnOverlayActionFailed;
 
             _searchManager = new SearchManager(
@@ -215,7 +223,7 @@ public partial class App : Application
                 Dispatcher);
             _searchManager.PinToWheelRequested += OnSearchPinToWheelRequested;
             _searchManager.ActionFailed += OnSearchActionFailed;
-            _searchManager.Hidden += (_, _) => ScheduleIdleMemoryTrim();
+            _searchManager.Hidden += OnSearchHidden;
 
             _messageWindow = CreateMessageWindow();
 
@@ -249,6 +257,7 @@ public partial class App : Application
 
             startupTimer.Stop();
             _logger.Info(FormattableString.Invariant($"COLD_START_MS={startupTimer.Elapsed.TotalMilliseconds:F2}"));
+            _logger.Flush();
 
             if (isSmokeCycle)
             {
@@ -262,13 +271,24 @@ public partial class App : Application
             {
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => RunDemoScreenshotCaptureAsync(demoCaptureDir));
             }
-            else if (!isBackground)
+            else
             {
-                _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
                 {
-                    ShowOverlayAndObserve();
-                    _logger?.Info("Overlay shown on interactive launch.");
+                    if (!_cleanedUp)
+                    {
+                        _overlayManager?.PrewarmIconsAsync();
+                    }
                 });
+
+                if (!isBackground)
+                {
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+                    {
+                        ShowOverlayAndObserve();
+                        _logger?.Info("Overlay shown on interactive launch.");
+                    });
+                }
             }
         }
         catch (Exception ex)
@@ -361,7 +381,6 @@ public partial class App : Application
 
         _searchManager?.Hide();
         _overlayManager.Show();
-        ObserveOverlayWindows();
     }
 
     private void ShowSearchPalette()
@@ -451,13 +470,14 @@ public partial class App : Application
         }
 
         _overlayManager.Toggle();
-        ObserveOverlayWindows();
         _logger?.Info(wasVisible ? "Overlay hidden by trigger." : "Overlay opened by trigger.");
-        if (!_overlayManager.IsVisible)
-        {
-            ScheduleIdleMemoryTrim();
-        }
     }
+
+    private void OnOverlayHidden(object? sender, EventArgs e) => ScheduleIdleMemoryTrim();
+
+    private void OnOverlayActionInvoked(object? sender, ActionExecutionResult e) => ScheduleIdleMemoryTrim();
+
+    private void OnSearchHidden(object? sender, EventArgs e) => ScheduleIdleMemoryTrim();
 
     private void OnSearchPinToWheelRequested(object? sender, SearchPinRequestedEventArgs e)
     {
@@ -556,6 +576,9 @@ public partial class App : Application
             return;
         }
 
+        _overlayManager.Hide();
+        _searchManager?.Hide();
+
         if (_settingsWindow is not null)
         {
             if (slotIndex >= 0 || (menuPath is not null && menuPath.Count > 0))
@@ -578,7 +601,7 @@ public partial class App : Application
             _monitorService,
             _configStore,
             _overlayManager.IconResolver,
-            onConfigChanged: ApplyAndSaveConfig,
+            onConfigChanged: cfg => ApplyAndSaveConfig(cfg, debounceDiskWrite: true),
             onShowPreviewOnDesktop: () => Dispatcher.BeginInvoke(ShowOverlayAndObserve),
             onConfigReloaded: null,
             taskbarAppsDiscovery: _taskbarAppsDiscovery,
@@ -616,10 +639,14 @@ public partial class App : Application
             _settingsWindow = null;
         }
 
-        ScheduleIdleMemoryTrim();
+        FlushPendingConfigSave();
+        ScheduleIdleMemoryTrim(force: true);
     }
 
-    private void ApplyAndSaveConfig(AppConfig updatedConfig)
+    private void ApplyAndSaveConfig(AppConfig updatedConfig) =>
+        ApplyAndSaveConfig(updatedConfig, debounceDiskWrite: false);
+
+    private void ApplyAndSaveConfig(AppConfig updatedConfig, bool debounceDiskWrite)
     {
         if (_cleanedUp || _configStore is null || _overlayManager is null)
         {
@@ -627,7 +654,15 @@ public partial class App : Application
         }
 
         _config = ConfigValidator.Normalize(updatedConfig, _localizationService);
-        _configStore.Save(_config);
+        if (debounceDiskWrite)
+        {
+            ScheduleDebouncedConfigSave(_config);
+        }
+        else
+        {
+            CancelPendingConfigSave();
+            _configStore.Save(_config);
+        }
 
         if (_localizationService is not null &&
             !string.Equals(_localizationService.ConfiguredLanguage, _config.UiLanguage, StringComparison.OrdinalIgnoreCase))
@@ -662,6 +697,64 @@ public partial class App : Application
         SyncAutoStartIfChanged(_config.Activation.AutoStartWithWindows);
     }
 
+    private void ScheduleDebouncedConfigSave(AppConfig config)
+    {
+        _pendingConfigSave = config;
+        if (_configSaveTimer is null)
+        {
+            _configSaveTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(250)
+            };
+            _configSaveTimer.Tick += OnConfigSaveTimerTick;
+        }
+
+        _configSaveTimer.Stop();
+        _configSaveTimer.Start();
+    }
+
+    private void OnConfigSaveTimerTick(object? sender, EventArgs e)
+    {
+        _configSaveTimer?.Stop();
+        var pending = _pendingConfigSave;
+        _pendingConfigSave = null;
+        if (pending is not null && _configStore is not null)
+        {
+            try
+            {
+                _configStore.Save(pending);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn($"Debounced config save failed: {ex.Message}");
+            }
+        }
+    }
+
+    private void FlushPendingConfigSave()
+    {
+        _configSaveTimer?.Stop();
+        var pending = _pendingConfigSave;
+        _pendingConfigSave = null;
+        if (pending is not null && _configStore is not null)
+        {
+            try
+            {
+                _configStore.Save(pending);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn($"Failed flushing pending config save: {ex.Message}");
+            }
+        }
+    }
+
+    private void CancelPendingConfigSave()
+    {
+        _configSaveTimer?.Stop();
+        _pendingConfigSave = null;
+    }
+
     private void ReloadConfigFromDisk()
     {
         if (_cleanedUp || _configStore is null)
@@ -671,8 +764,10 @@ public partial class App : Application
 
         try
         {
+            CancelPendingConfigSave();
             var reloaded = _configStore.Load();
-            ApplyAndSaveConfig(reloaded);
+            _overlayManager?.ClearIconCache();
+            ApplyAndSaveConfig(reloaded, debounceDiskWrite: false);
             _searchEngine?.InvalidateAppCache();
             _logger?.Info("Configuration reloaded from disk.");
         }
@@ -853,8 +948,9 @@ public partial class App : Application
                 await Task.Delay(120);
             }
 
-            TrimIdleWorkingSet();
+            TrimIdleWorkingSet(force: true);
             _logger?.Info("SMOKE_CYCLES_DONE");
+            _logger?.Flush();
         }
         catch (Exception ex)
         {
@@ -1341,50 +1437,51 @@ public partial class App : Application
         };
     }
 
-    private void ObserveOverlayWindows()
-    {
-        foreach (var win in Windows.OfType<OverlayWindow>())
-        {
-            if (_observedOverlayWindows.Add(win))
-            {
-                win.IsVisibleChanged += OnOverlayWindowIsVisibleChanged;
-            }
-        }
-    }
-
-    private void OnOverlayWindowIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
-    {
-        if (e.NewValue is false && _overlayManager is not null && !_overlayManager.IsVisible)
-        {
-            ScheduleIdleMemoryTrim();
-        }
-    }
-
-    private void ScheduleIdleMemoryTrim()
+    private void ScheduleIdleMemoryTrim(bool force = false)
     {
         if (_cleanedUp)
         {
             return;
         }
 
+        if (force)
+        {
+            _idleTrimForcePending = true;
+        }
+
+        if (_idleTrimScheduled)
+        {
+            return;
+        }
+
+        _idleTrimScheduled = true;
         _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
         {
+            var forceNow = _idleTrimForcePending;
+            _idleTrimScheduled = false;
+            _idleTrimForcePending = false;
+
             if (!_cleanedUp &&
                 (_overlayManager is null || !_overlayManager.IsVisible) &&
                 (_searchManager is null || !_searchManager.IsVisible) &&
                 _settingsWindow is null)
             {
-                TrimIdleWorkingSet();
+                TrimIdleWorkingSet(forceNow);
             }
         });
     }
 
-    private static void TrimIdleWorkingSet()
+    private static void TrimIdleWorkingSet(bool force = false)
     {
         try
         {
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
             using var current = Process.GetCurrentProcess();
+            if (!force && current.WorkingSet64 <= IdleMemoryTrimThresholdBytes)
+            {
+                return;
+            }
+
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
             _ = SetProcessWorkingSetSize(current.Handle, new IntPtr(-1), new IntPtr(-1));
         }
         catch
@@ -1540,7 +1637,97 @@ public partial class App : Application
 
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
         _winKeyHookService?.ResetState();
+
+        if (e.Reason == SessionSwitchReason.SessionLock)
+        {
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+            {
+                if (!_cleanedUp)
+                {
+                    _overlayManager?.Hide();
+                    _searchManager?.Hide();
+                }
+            });
+            return;
+        }
+
+        if (e.Reason is SessionSwitchReason.SessionUnlock or
+            SessionSwitchReason.SessionLogon or
+            SessionSwitchReason.ConsoleConnect or
+            SessionSwitchReason.RemoteConnect)
+        {
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+            {
+                if (_cleanedUp)
+                {
+                    return;
+                }
+
+                _winKeyHookService?.Reinstall();
+                _mouseButtonHookService?.Reinstall();
+            });
+        }
+    }
+
+    private void OnSystemDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+        {
+            if (!_cleanedUp)
+            {
+                _monitorService?.NotifyDisplayChanged();
+            }
+        });
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        if (e.Mode == PowerModes.Suspend)
+        {
+            _winKeyHookService?.ResetState();
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+            {
+                if (!_cleanedUp)
+                {
+                    _overlayManager?.Hide();
+                    _searchManager?.Hide();
+                }
+            });
+        }
+        else if (e.Mode == PowerModes.Resume)
+        {
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+            {
+                if (_cleanedUp)
+                {
+                    return;
+                }
+
+                _winKeyHookService?.Reinstall();
+                _mouseButtonHookService?.Reinstall();
+            });
+        }
+    }
+
+    private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
+    {
+        CleanupAll();
     }
 
     private void OnUnhandledDomainException(object sender, UnhandledExceptionEventArgs e)
@@ -1613,11 +1800,27 @@ public partial class App : Application
 
         _cleanedUp = true;
 
+        if (_configSaveTimer is not null)
+        {
+            try
+            {
+                _configSaveTimer.Stop();
+                _configSaveTimer.Tick -= OnConfigSaveTimerTick;
+            }
+            catch { }
+            _configSaveTimer = null;
+        }
+
+        FlushPendingConfigSave();
+
         try
         {
             AppDomain.CurrentDomain.UnhandledException -= OnUnhandledDomainException;
             DispatcherUnhandledException -= OnDispatcherUnhandledException;
+            SessionEnding -= OnSessionEnding;
             SystemEvents.SessionSwitch -= OnSessionSwitch;
+            SystemEvents.DisplaySettingsChanged -= OnSystemDisplaySettingsChanged;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         }
         catch
         {
@@ -1639,17 +1842,13 @@ public partial class App : Application
             _settingsWindow = null;
         }
 
-        foreach (var win in _observedOverlayWindows)
-        {
-            try { win.IsVisibleChanged -= OnOverlayWindowIsVisibleChanged; } catch { }
-        }
-        _observedOverlayWindows.Clear();
-
         if (_overlayManager is not null)
         {
             try
             {
                 _overlayManager.ActionFailed -= OnOverlayActionFailed;
+                _overlayManager.ActionInvoked -= OnOverlayActionInvoked;
+                _overlayManager.Hidden -= OnOverlayHidden;
                 _overlayManager.SearchRequested -= OnOverlaySearchRequested;
                 _overlayManager.OpenSettingsRequested -= OnOverlayOpenSettingsRequested;
                 _overlayManager.Dispose();
@@ -1663,6 +1862,7 @@ public partial class App : Application
             {
                 _searchManager.PinToWheelRequested -= OnSearchPinToWheelRequested;
                 _searchManager.ActionFailed -= OnSearchActionFailed;
+                _searchManager.Hidden -= OnSearchHidden;
                 _searchManager.Dispose();
             }
             catch { }
@@ -1702,5 +1902,7 @@ public partial class App : Application
             try { _singleInstanceMutex.Dispose(); } catch { }
             _singleInstanceMutex = null;
         }
+
+        try { _logger?.Flush(); } catch { }
     }
 }

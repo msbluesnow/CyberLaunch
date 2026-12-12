@@ -24,6 +24,7 @@ public sealed class OverlayManager : IDisposable
 
     private PointPx? _sessionCursorPx;
     private int _primaryActiveIndex;
+    private long _showGeneration;
     private bool _isChangingLayout;
     private bool _disposed;
 
@@ -59,6 +60,7 @@ public sealed class OverlayManager : IDisposable
 
     public event EventHandler<OpenSettingsRequestedEventArgs>? OpenSettingsRequested;
     public event EventHandler? SearchRequested;
+    public event EventHandler? Hidden;
     public event EventHandler<ActionExecutionResult>? ActionInvoked;
     public event EventHandler<ActionFailedEventArgs>? ActionFailed;
 
@@ -66,13 +68,44 @@ public sealed class OverlayManager : IDisposable
     public AppConfig Config => ViewModel.Config;
     public Func<SliceItem, ImageSource?> IconResolver => _iconCache.ResolveIcon;
 
+    public void ClearIconCache() => _iconCache.Clear();
+
+    public void PrewarmIconsAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var slices = Config.RootMenu.Slices.Select(s => s.Clone()).ToArray();
+        _ = Task.Run(() =>
+        {
+            for (var i = 0; i < slices.Length; i++)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                try
+                {
+                    _ = _iconCache.ResolveIcon(slices[i]);
+                }
+                catch
+                {
+                    // Best-effort startup prewarm.
+                }
+            }
+        });
+    }
+
     public bool IsVisible
     {
         get
         {
             for (var i = 0; i < _overlayPool.Count; i++)
             {
-                if (_overlayPool[i].IsVisible)
+                if (!_overlayPool[i].IsClosed && _overlayPool[i].IsVisible)
                 {
                     return true;
                 }
@@ -80,6 +113,20 @@ public sealed class OverlayManager : IDisposable
 
             return false;
         }
+    }
+
+    private bool IsAnyWindowActive()
+    {
+        for (var i = 0; i < _overlayPool.Count; i++)
+        {
+            var win = _overlayPool[i];
+            if (!win.IsClosed && win.IsVisible && (win.IsActive || _windowPositioner.IsForegroundWindow(win.Handle)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public void Toggle()
@@ -91,7 +138,14 @@ public sealed class OverlayManager : IDisposable
 
         if (IsVisible)
         {
-            Hide();
+            if (Config.Activation.DismissOnDeactivate && !IsAnyWindowActive())
+            {
+                Show();
+            }
+            else
+            {
+                Hide();
+            }
         }
         else
         {
@@ -106,6 +160,7 @@ public sealed class OverlayManager : IDisposable
             return;
         }
 
+        _showGeneration++;
         _isChangingLayout = true;
         try
         {
@@ -139,6 +194,8 @@ public sealed class OverlayManager : IDisposable
             return;
         }
 
+        var wasVisible = IsVisible;
+        _showGeneration++;
         _isChangingLayout = true;
         try
         {
@@ -158,6 +215,11 @@ public sealed class OverlayManager : IDisposable
         finally
         {
             _isChangingLayout = false;
+        }
+
+        if (wasVisible)
+        {
+            Hidden?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -221,6 +283,7 @@ public sealed class OverlayManager : IDisposable
             var win = _overlayPool[i];
             DetachWindowEvents(win);
             win.HideOverlay();
+            win.AllowClose = true;
             win.Close();
         }
         _overlayPool.Clear();
@@ -230,6 +293,7 @@ public sealed class OverlayManager : IDisposable
             var dim = _dimPool[i];
             dim.BackdropClicked -= OnBackdropClicked;
             dim.HideDim();
+            dim.AllowClose = true;
             dim.Close();
         }
         _dimPool.Clear();
@@ -414,6 +478,15 @@ public sealed class OverlayManager : IDisposable
 
     private void EnsureOverlayPoolSize(int required)
     {
+        for (var i = _overlayPool.Count - 1; i >= 0; i--)
+        {
+            if (_overlayPool[i].IsClosed)
+            {
+                DetachWindowEvents(_overlayPool[i]);
+                _overlayPool.RemoveAt(i);
+            }
+        }
+
         while (_overlayPool.Count < required)
         {
             var win = new OverlayWindow(_windowPositioner);
@@ -424,6 +497,15 @@ public sealed class OverlayManager : IDisposable
 
     private void EnsureDimPoolSize(int required)
     {
+        for (var i = _dimPool.Count - 1; i >= 0; i--)
+        {
+            if (_dimPool[i].IsClosed)
+            {
+                _dimPool[i].BackdropClicked -= OnBackdropClicked;
+                _dimPool.RemoveAt(i);
+            }
+        }
+
         while (_dimPool.Count < required)
         {
             var dim = new BackdropDimWindow(_windowPositioner);
@@ -576,20 +658,18 @@ public sealed class OverlayManager : IDisposable
             return;
         }
 
+        var generation = _showGeneration;
         _dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
-            if (_isChangingLayout || _disposed || !IsVisible || !Config.Activation.DismissOnDeactivate)
+            if (generation != _showGeneration || _isChangingLayout || _disposed || !IsVisible || !Config.Activation.DismissOnDeactivate)
             {
                 return;
             }
 
             // In AllMonitors mode, focus may move between windows of the same overlay pool.
-            for (var i = 0; i < _overlayPool.Count; i++)
+            if (IsAnyWindowActive())
             {
-                if (_overlayPool[i].IsVisible && _overlayPool[i].IsActive)
-                {
-                    return;
-                }
+                return;
             }
 
             Hide();

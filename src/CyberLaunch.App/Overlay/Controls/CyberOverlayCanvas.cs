@@ -52,6 +52,14 @@ public class CyberOverlayCanvas : FrameworkElement
     private HitTestResult _pressedHit = HitTestResult.None;
     private ScaleTransform? _transitionScale;
 
+    // Render caches to keep hover redraws allocation-free
+    private LayoutGeometryResult? _cachedGeometryRef;
+    private Geometry[]? _cachedSliceGeometries;
+    private Geometry? _cachedHubGeometry;
+    private ThemeCacheKey _cachedThemeKey;
+    private ThemePalette _cachedThemePalette;
+    private bool _hasCachedThemePalette;
+
     // Studio drag-to-reorder state (design mode only)
     private const double DragStartThresholdDip = 6.0;
     private int _dragCandidateSlotIndex = -1;
@@ -842,7 +850,8 @@ public class CyberOverlayCanvas : FrameworkElement
         }
 
         var theme = ThemeConfig ?? new ThemeConfig();
-        var palette = ThemePalette.FromConfig(theme);
+        var palette = GetOrBuildPalette(theme);
+        var (sliceGeometries, hubGeometry) = GetOrBuildGeometries(geom);
         var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var slices = geom.Slices;
 
@@ -854,7 +863,7 @@ public class CyberOverlayCanvas : FrameworkElement
             var isSelected = IsDesignMode && slice.Index == SelectedSlotIndex;
             if (!isHovered && !isSelected)
             {
-                DrawSlice(dc, geom, slice, palette, pixelsPerDip, isHovered: false, isSelected: false);
+                DrawSlice(dc, slice, sliceGeometries[i], palette, pixelsPerDip, isHovered: false, isSelected: false);
             }
         }
 
@@ -866,37 +875,79 @@ public class CyberOverlayCanvas : FrameworkElement
             var isSelected = IsDesignMode && slice.Index == SelectedSlotIndex;
             if (isHovered || isSelected)
             {
-                DrawSlice(dc, geom, slice, palette, pixelsPerDip, isHovered, isSelected);
+                DrawSlice(dc, slice, sliceGeometries[i], palette, pixelsPerDip, isHovered, isSelected);
             }
         }
 
-        DrawHub(dc, geom, palette, pixelsPerDip);
+        DrawHub(dc, geom, hubGeometry, palette, pixelsPerDip);
 
         if (IsDesignMode && _isSliceDragging && _dragTargetSlotIndex >= 0)
         {
-            DrawReorderRing(dc, geom, _dragTargetSlotIndex);
+            DrawReorderRing(dc, geom, sliceGeometries, _dragTargetSlotIndex);
         }
     }
 
-    private void DrawReorderRing(DrawingContext dc, LayoutGeometryResult layout, int targetIndex)
+    private (Geometry[] Slices, Geometry Hub) GetOrBuildGeometries(LayoutGeometryResult layout)
     {
-        SliceGeometry? slice = null;
+        if (ReferenceEquals(_cachedGeometryRef, layout) &&
+            _cachedSliceGeometries is not null &&
+            _cachedSliceGeometries.Length == layout.Slices.Count &&
+            _cachedHubGeometry is not null)
+        {
+            return (_cachedSliceGeometries, _cachedHubGeometry);
+        }
+
+        var slices = layout.Slices;
+        var sliceGeometries = new Geometry[slices.Count];
+        for (var i = 0; i < slices.Count; i++)
+        {
+            sliceGeometries[i] = BuildSliceShapeGeometry(slices[i], layout.Origin);
+        }
+
+        var hubGeometry = BuildHubShapeGeometry(layout.Hub);
+
+        _cachedGeometryRef = layout;
+        _cachedSliceGeometries = sliceGeometries;
+        _cachedHubGeometry = hubGeometry;
+        return (sliceGeometries, hubGeometry);
+    }
+
+    private ThemePalette GetOrBuildPalette(ThemeConfig theme)
+    {
+        var key = ThemeCacheKey.FromConfig(theme);
+        if (_hasCachedThemePalette && key.Equals(_cachedThemeKey))
+        {
+            return _cachedThemePalette;
+        }
+
+        _cachedThemeKey = key;
+        _cachedThemePalette = ThemePalette.FromConfig(theme);
+        _hasCachedThemePalette = true;
+        return _cachedThemePalette;
+    }
+
+    private void DrawReorderRing(
+        DrawingContext dc,
+        LayoutGeometryResult layout,
+        Geometry[] sliceGeometries,
+        int targetIndex)
+    {
+        Geometry? shape = null;
         for (var i = 0; i < layout.Slices.Count; i++)
         {
             if (layout.Slices[i].Index == targetIndex)
             {
-                slice = layout.Slices[i];
+                shape = sliceGeometries[i];
                 break;
             }
         }
 
-        if (slice is null)
+        if (shape is null)
         {
             return;
         }
 
         var ringColor = Color.FromRgb(0x2A, 0xF0, 0xFF);
-        var shape = BuildSliceShapeGeometry(slice, layout.Origin);
 
         var haloPen = CreatePen(ApplyOpacity(ringColor, 0.26), 7.0);
         dc.DrawGeometry(null, haloPen, shape);
@@ -912,8 +963,8 @@ public class CyberOverlayCanvas : FrameworkElement
 
     private void DrawSlice(
         DrawingContext dc,
-        LayoutGeometryResult layout,
         SliceGeometry slice,
+        Geometry shapeGeometry,
         ThemePalette palette,
         double pixelsPerDip,
         bool isHovered,
@@ -927,12 +978,13 @@ public class CyberOverlayCanvas : FrameworkElement
                              (Math.Abs(slice.HoverOffsetVector.X) > 0.01 || Math.Abs(slice.HoverOffsetVector.Y) > 0.01);
         if (hasHoverOffset)
         {
-            dc.PushTransform(new TranslateTransform(slice.HoverOffsetVector.X, slice.HoverOffsetVector.Y));
+            var offsetTransform = new TranslateTransform(slice.HoverOffsetVector.X, slice.HoverOffsetVector.Y);
+            offsetTransform.Freeze();
+            dc.PushTransform(offsetTransform);
         }
 
         try
         {
-            var shapeGeometry = BuildSliceShapeGeometry(slice, layout.Origin);
 
             // Simulated multi-pass neon glow (zero DropShadowEffect/BlurEffect)
             if (palette.GlowIntensity > 0.01 && (!isEmpty || isHovered || isSelected))
@@ -1273,9 +1325,31 @@ public class CyberOverlayCanvas : FrameworkElement
         DrawVectorIcon24(dc, BuiltInVectorIcons.ChevronRight, chevronCenter, 11.0, ApplyOpacity(accent, 0.90), strokeWidthIn24: 2.3);
     }
 
+    private static Geometry BuildHubShapeGeometry(HubGeometry hub)
+    {
+        if (hub.IsCircular)
+        {
+            var g = new EllipseGeometry(new Point(hub.Center.X, hub.Center.Y), hub.RadiusDip, hub.RadiusDip);
+            g.Freeze();
+            return g;
+        }
+
+        if (hub.PolygonVertices.Count >= 3)
+        {
+            return BuildRoundedPolygonGeometry(hub.PolygonVertices, hub.CornerRadiusDip);
+        }
+
+        var bounds = new Rect(hub.Bounds.X, hub.Bounds.Y, hub.Bounds.Width, hub.Bounds.Height);
+        var corner = Math.Min(12.0, Math.Min(bounds.Width, bounds.Height) * 0.32);
+        var rectGeom = new RectangleGeometry(bounds, corner, corner);
+        rectGeom.Freeze();
+        return rectGeom;
+    }
+
     private void DrawHub(
         DrawingContext dc,
         LayoutGeometryResult layout,
+        Geometry hubShape,
         ThemePalette palette,
         double pixelsPerDip)
     {
@@ -1290,13 +1364,9 @@ public class CyberOverlayCanvas : FrameworkElement
             hubHovered ? 0.16 : 0.09);
         var hubPen = CreatePen(ApplyOpacity(palette.Accent, hubHovered ? 0.95 : 0.65), Math.Max(1.2, palette.BorderThickness));
 
-        Geometry hubShape;
         if (hub.IsCircular)
         {
             var center = new Point(hub.Center.X, hub.Center.Y);
-            hubShape = new EllipseGeometry(center, hub.RadiusDip, hub.RadiusDip);
-            hubShape.Freeze();
-
             if (palette.GlowIntensity > 0.01)
             {
                 DrawSimulatedGlow(dc, hubShape, palette.Accent, palette.BorderThickness, palette.GlowIntensity, hubHovered);
@@ -1316,8 +1386,6 @@ public class CyberOverlayCanvas : FrameworkElement
         }
         else if (hub.PolygonVertices.Count >= 3)
         {
-            hubShape = BuildRoundedPolygonGeometry(hub.PolygonVertices, hub.CornerRadiusDip);
-
             if (palette.GlowIntensity > 0.01)
             {
                 DrawSimulatedGlow(dc, hubShape, palette.Accent, palette.BorderThickness, palette.GlowIntensity, hubHovered);
@@ -1336,11 +1404,6 @@ public class CyberOverlayCanvas : FrameworkElement
         }
         else
         {
-            var bounds = new Rect(hub.Bounds.X, hub.Bounds.Y, hub.Bounds.Width, hub.Bounds.Height);
-            var corner = Math.Min(12.0, Math.Min(bounds.Width, bounds.Height) * 0.32);
-            hubShape = new RectangleGeometry(bounds, corner, corner);
-            hubShape.Freeze();
-
             if (palette.GlowIntensity > 0.01)
             {
                 DrawSimulatedGlow(dc, hubShape, palette.Accent, palette.BorderThickness, palette.GlowIntensity, hubHovered);
@@ -1979,6 +2042,33 @@ public class CyberOverlayCanvas : FrameworkElement
             (byte)Math.Round(a.R + ((b.R - a.R) * t)),
             (byte)Math.Round(a.G + ((b.G - a.G) * t)),
             (byte)Math.Round(a.B + ((b.B - a.B) * t)));
+    }
+
+    private readonly record struct ThemeCacheKey(
+        string? AccentColor,
+        string? BackgroundColor,
+        string? HoverBackgroundColor,
+        string? TextColor,
+        double BackgroundOpacity,
+        double GlowIntensity,
+        double BorderThicknessDip,
+        string? FontFamily,
+        double FontSizeDip,
+        LabelMode LabelMode,
+        bool ShowDigitBadges)
+    {
+        public static ThemeCacheKey FromConfig(ThemeConfig theme) => new(
+            theme.AccentColor,
+            theme.BackgroundColor,
+            theme.HoverBackgroundColor,
+            theme.TextColor,
+            theme.BackgroundOpacity,
+            theme.GlowIntensity,
+            theme.BorderThicknessDip,
+            theme.FontFamily,
+            theme.FontSizeDip,
+            theme.LabelMode,
+            theme.ShowDigitBadges);
     }
 
     private readonly record struct ThemePalette(

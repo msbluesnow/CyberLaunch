@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -16,15 +17,27 @@ public partial class BackdropDimWindow : Window
     }
 
     public bool DisableAllAnimations { get; set; }
+    internal bool AllowClose { get; set; }
+    internal bool IsClosed { get; private set; }
 
     public event EventHandler? BackdropClicked;
 
     public void ShowDim(MonitorInfo monitor, double backdropDimOpacity)
     {
+        if (IsClosed)
+        {
+            return;
+        }
+
         if (backdropDimOpacity <= 0.001)
         {
             HideDim();
             return;
+        }
+
+        if (WindowState != WindowState.Normal)
+        {
+            WindowState = WindowState.Normal;
         }
 
         DimSurface.Opacity = Math.Clamp(backdropDimOpacity, 0.0, 0.60);
@@ -61,6 +74,24 @@ public partial class BackdropDimWindow : Window
             _windowPositioner.ApplyToolWindowStyle(hwnd);
             _windowPositioner.SetDwmTransitionsDisabled(hwnd, DisableAllAnimations);
         }
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!AllowClose)
+        {
+            e.Cancel = true;
+            HideDim();
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        IsClosed = true;
+        base.OnClosed(e);
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)

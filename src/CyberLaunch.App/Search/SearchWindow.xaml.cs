@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -36,6 +37,9 @@ public partial class SearchWindow : Window
     }
 
     public SearchViewModel ViewModel => _viewModel;
+    internal bool AllowClose { get; set; }
+    internal bool IsClosed { get; private set; }
+    internal nint Handle => new WindowInteropHelper(this).Handle;
 
     /// <summary>Raised after the palette is hidden so the host can trim the working set.</summary>
     public event EventHandler? Hidden;
@@ -88,10 +92,21 @@ public partial class SearchWindow : Window
     /// <summary>Shows the palette centred horizontally in the upper third of <paramref name="monitor"/>'s work area.</summary>
     public void ShowPalette(MonitorInfo monitor, bool disableAllAnimations, ThemeConfig theme)
     {
+        if (IsClosed)
+        {
+            return;
+        }
+
         _isHiding = false;
         _suppressDeactivate = true;
         try
         {
+            if (WindowState != WindowState.Normal)
+            {
+                WindowState = WindowState.Normal;
+            }
+
+            Topmost = true;
             ApplyTheme(theme);
             _viewModel.Reset(loadRecent: true);
 
@@ -126,8 +141,8 @@ public partial class SearchWindow : Window
             var heightPx = (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY);
             _windowPositioner.SetPhysicalBounds(hwnd, new RectPx(left, top, widthPx, Math.Max(heightPx, 1)), topmost: true, activate: true);
 
-            Activate();
             _windowPositioner.BringToFront(hwnd);
+            Activate();
             QueryBox.Focus();
             Keyboard.Focus(QueryBox);
 
@@ -196,8 +211,21 @@ public partial class SearchWindow : Window
         HidePalette();
     }
 
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!AllowClose)
+        {
+            e.Cancel = true;
+            HidePalette();
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
     protected override void OnClosed(EventArgs e)
     {
+        IsClosed = true;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.CancelPending();
         base.OnClosed(e);

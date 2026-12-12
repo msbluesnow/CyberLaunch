@@ -124,4 +124,36 @@ public sealed class WinKeyTapStateMachineTests
         Assert.Equal(WinKeyAction.PassThrough, sm.OnKeyUp(WinKeyTapStateMachine.VkLWin, false, 14000));
         Assert.False(sm.IsWinKeyDown);
     }
+
+    [Fact]
+    public void SwitchBounceWithinDebounceWindow_SuppressesStartWithoutDoubleToggle()
+    {
+        var sm = new WinKeyTapStateMachine();
+
+        Assert.Equal(WinKeyAction.PassThrough, sm.OnKeyDown(WinKeyTapStateMachine.VkLWin, false, 1000));
+        Assert.Equal(WinKeyAction.SuppressStartAndToggleOverlay, sm.OnKeyUp(WinKeyTapStateMachine.VkLWin, false, 1040));
+
+        // Bounced tap 50ms later (< TapDebounceMs) suppresses Start Menu but does not re-toggle overlay.
+        Assert.Equal(WinKeyAction.PassThrough, sm.OnKeyDown(WinKeyTapStateMachine.VkLWin, false, 1070));
+        Assert.Equal(WinKeyAction.SuppressStartOnly, sm.OnKeyUp(WinKeyTapStateMachine.VkLWin, false, 1090));
+
+        // Tap after debounce window (>= TapDebounceMs) toggles normally again.
+        Assert.Equal(WinKeyAction.PassThrough, sm.OnKeyDown(WinKeyTapStateMachine.VkLWin, false, 1200));
+        Assert.Equal(WinKeyAction.SuppressStartAndToggleOverlay, sm.OnKeyUp(WinKeyTapStateMachine.VkLWin, false, 1220));
+    }
+
+    [Fact]
+    public void PreHeldModifierOrMouseButton_PassesThrough()
+    {
+        var sm = new WinKeyTapStateMachine();
+
+        // Modifier already held before LWin went down -> treat as chord.
+        Assert.Equal(WinKeyAction.PassThrough, sm.OnKeyDown(WinKeyTapStateMachine.VkLWin, false, 2000, otherModifiersDown: true));
+        Assert.True(sm.ChordUsed);
+        Assert.Equal(WinKeyAction.PassThrough, sm.OnKeyUp(WinKeyTapStateMachine.VkLWin, false, 2040));
+
+        // Mouse button held when LWin is released -> treat as chord.
+        Assert.Equal(WinKeyAction.PassThrough, sm.OnKeyDown(WinKeyTapStateMachine.VkLWin, false, 2500));
+        Assert.Equal(WinKeyAction.PassThrough, sm.OnKeyUp(WinKeyTapStateMachine.VkLWin, false, 2540, mouseButtonDown: true));
+    }
 }

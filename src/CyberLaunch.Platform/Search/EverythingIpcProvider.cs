@@ -9,7 +9,7 @@ using CyberLaunch.Platform.Native;
 
 namespace CyberLaunch.Platform.Search;
 
-public sealed unsafe class EverythingIpcProvider : IFileSearchProvider
+public sealed class EverythingIpcProvider : IFileSearchProvider
 {
     private const string DefaultEverythingWindowClass = "EVERYTHING_TASKBAR_NOTIFICATION";
     private const uint EverythingIpcCopyDataQuery2W = 18;
@@ -24,9 +24,14 @@ public sealed unsafe class EverythingIpcProvider : IFileSearchProvider
     private const int EverythingQuery2HeaderBytes = 28;
     private const int EverythingList2HeaderBytes = 20;
     private const int EverythingItem2Bytes = 8;
+    private const int BackoffFailureThreshold = 2;
+    private static readonly TimeSpan BackoffDuration = TimeSpan.FromSeconds(5);
 
+    private readonly SemaphoreSlim _ipcGate = new(1, 1);
     private readonly ILogger? _logger;
     private readonly string _everythingWindowClass;
+    private int _consecutiveFailures;
+    private long _backoffUntilTimestamp;
 
     public EverythingIpcProvider(ILogger? logger = null)
         : this(logger, DefaultEverythingWindowClass)
@@ -44,24 +49,32 @@ public sealed unsafe class EverythingIpcProvider : IFileSearchProvider
     public SearchBackendKind Backend => SearchBackendKind.EverythingIpc;
 
     public bool IsAvailable() =>
+        !IsInBackoff() &&
         NativeMethods.FindWindowW(_everythingWindowClass, null) != nint.Zero;
 
-    public Task<IReadOnlyList<SearchResultItem>> SearchAsync(
+    public async Task<IReadOnlyList<SearchResultItem>> SearchAsync(
         string query,
         int maxResults,
         CancellationToken cancellationToken)
     {
-        if (cancellationToken.IsCancellationRequested ||
-            string.IsNullOrWhiteSpace(query) ||
-            maxResults <= 0)
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (string.IsNullOrWhiteSpace(query) ||
+            maxResults <= 0 ||
+            IsInBackoff())
         {
-            return Task.FromResult<IReadOnlyList<SearchResultItem>>([]);
+            return [];
         }
 
         var everythingHwnd = NativeMethods.FindWindowW(_everythingWindowClass, null);
         if (everythingHwnd == nint.Zero)
         {
-            return Task.FromResult<IReadOnlyList<SearchResultItem>>([]);
+            return [];
+        }
+
+        if (!await _ipcGate.WaitAsync(250, cancellationToken).ConfigureAwait(false))
+        {
+            throw new TimeoutException("Everything IPC query gate timed out.");
         }
 
         var trimmedQuery = query.Trim();
@@ -73,8 +86,23 @@ public sealed unsafe class EverythingIpcProvider : IFileSearchProvider
         {
             var thread = new Thread(() =>
             {
-                var results = ExecuteQueryOnStaThread(everythingHwnd, trimmedQuery, clampedMax, cancellationToken);
-                tcs.TrySetResult(results);
+                try
+                {
+                    var results = ExecuteQueryOnStaThread(everythingHwnd, trimmedQuery, clampedMax, cancellationToken);
+                    tcs.TrySetResult(results);
+                }
+                catch (OperationCanceledException oce)
+                {
+                    tcs.TrySetCanceled(oce.CancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+                finally
+                {
+                    _ipcGate.Release();
+                }
             })
             {
                 IsBackground = true,
@@ -85,14 +113,48 @@ public sealed unsafe class EverythingIpcProvider : IFileSearchProvider
         }
         catch (Exception ex)
         {
+            _ipcGate.Release();
             _logger?.Warn($"Failed to start Everything IPC query thread: {ex.Message}");
             tcs.TrySetResult([]);
         }
 
-        return tcs.Task;
+        return await tcs.Task.ConfigureAwait(false);
     }
 
-    private IReadOnlyList<SearchResultItem> ExecuteQueryOnStaThread(
+    private bool IsInBackoff()
+    {
+        var until = Volatile.Read(ref _backoffUntilTimestamp);
+        if (until == 0)
+        {
+            return false;
+        }
+
+        if (Stopwatch.GetTimestamp() < until)
+        {
+            return true;
+        }
+
+        Volatile.Write(ref _backoffUntilTimestamp, 0);
+        return false;
+    }
+
+    private void RecordFailure()
+    {
+        var failures = Interlocked.Increment(ref _consecutiveFailures);
+        if (failures >= BackoffFailureThreshold)
+        {
+            var ticks = (long)(BackoffDuration.TotalSeconds * Stopwatch.Frequency);
+            Volatile.Write(ref _backoffUntilTimestamp, Stopwatch.GetTimestamp() + ticks);
+        }
+    }
+
+    private void ResetFailures()
+    {
+        Interlocked.Exchange(ref _consecutiveFailures, 0);
+        Volatile.Write(ref _backoffUntilTimestamp, 0);
+    }
+
+    private unsafe IReadOnlyList<SearchResultItem> ExecuteQueryOnStaThread(
         nint everythingHwnd,
         string query,
         int maxResults,
@@ -194,6 +256,12 @@ public sealed unsafe class EverythingIpcProvider : IFileSearchProvider
                 {
                     var err = Marshal.GetLastWin32Error();
                     _logger?.Warn($"SendMessageTimeoutW to Everything failed (Win32 error {err}).");
+                    if (!cancellationToken.IsCancellationRequested)
+                    {
+                        RecordFailure();
+                        throw new TimeoutException($"SendMessageTimeoutW to Everything failed (Win32 error {err}).");
+                    }
+
                     return [];
                 }
             }
@@ -205,12 +273,23 @@ public sealed unsafe class EverythingIpcProvider : IFileSearchProvider
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     _logger?.Warn("Everything IPC query timed out before receiving a reply.");
+                    RecordFailure();
+                    throw new TimeoutException("Everything IPC query timed out before receiving a reply.");
                 }
 
                 return [];
             }
 
+            ResetFailures();
             return ParseList2Reply(replyBytes, maxResults, _logger);
+        }
+        catch (TimeoutException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -233,7 +312,7 @@ public sealed unsafe class EverythingIpcProvider : IFileSearchProvider
         }
     }
 
-    private static void PumpUntilReplyOrTimeout(ref bool received, CancellationToken cancellationToken)
+    private static unsafe void PumpUntilReplyOrTimeout(ref bool received, CancellationToken cancellationToken)
     {
         if (received || cancellationToken.IsCancellationRequested)
         {

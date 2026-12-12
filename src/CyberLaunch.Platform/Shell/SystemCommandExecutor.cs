@@ -51,7 +51,7 @@ public sealed class SystemCommandExecutor : ISystemCommandExecutor
                     return new ActionExecutionResult(true, null);
 
                 case SystemCommandKind.RestartExplorer:
-                    RestartExplorerProcess();
+                    _ = Task.Run(() => RestartExplorerProcess(_logger));
                     return new ActionExecutionResult(true, null);
 
                 default:
@@ -85,15 +85,22 @@ public sealed class SystemCommandExecutor : ISystemCommandExecutor
         using var proc = Process.Start(psi);
     }
 
-    private static void RestartExplorerProcess()
+    private static void RestartExplorerProcess(ILogger? logger)
     {
         var processes = Process.GetProcessesByName("explorer");
         foreach (var proc in processes)
         {
             try
             {
-                proc.Kill(entireProcessTree: false);
-                proc.WaitForExit(3000);
+                if (!proc.HasExited)
+                {
+                    proc.Kill(entireProcessTree: false);
+                    _ = proc.WaitForExit(1500);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger?.Warn($"Failed stopping explorer.exe (pid={proc.Id}): {ex.Message}");
             }
             finally
             {
@@ -101,10 +108,22 @@ public sealed class SystemCommandExecutor : ISystemCommandExecutor
             }
         }
 
-        var explorerPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-            "explorer.exe");
+        Thread.Sleep(400);
 
-        StartShell(File.Exists(explorerPath) ? explorerPath : "explorer.exe", null);
+        var restarted = Process.GetProcessesByName("explorer");
+        var alreadyRunning = restarted.Length > 0;
+        foreach (var proc in restarted)
+        {
+            proc.Dispose();
+        }
+
+        if (!alreadyRunning)
+        {
+            var explorerPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "explorer.exe");
+
+            StartShell(File.Exists(explorerPath) ? explorerPath : "explorer.exe", null);
+        }
     }
 }

@@ -73,7 +73,11 @@ public sealed class SearchManager : IDisposable
     /// <summary>Raised after the palette hides (host can trim the working set).</summary>
     public event EventHandler? Hidden;
 
-    public bool IsVisible => _window is { IsVisible: true };
+    public bool IsVisible => _window is { IsClosed: false, IsVisible: true };
+
+    private bool IsWindowActive() =>
+        _window is { IsClosed: false, IsVisible: true } window &&
+        (window.IsActive || _windowPositioner.IsForegroundWindow(window.Handle));
 
     public void ApplyConfig(AppConfig config)
     {
@@ -122,7 +126,14 @@ public sealed class SearchManager : IDisposable
 
         if (IsVisible)
         {
-            Hide();
+            if (!IsWindowActive())
+            {
+                Show();
+            }
+            else
+            {
+                Hide();
+            }
         }
         else
         {
@@ -143,6 +154,7 @@ public sealed class SearchManager : IDisposable
         {
             _window.Hidden -= OnWindowHidden;
             _window.HidePalette();
+            _window.AllowClose = true;
             _window.Close();
             _window = null;
         }
@@ -158,19 +170,30 @@ public sealed class SearchManager : IDisposable
 
     private SearchWindow EnsureWindow()
     {
-        if (_window is not null)
+        if (_window is not null && !_window.IsClosed)
         {
             return _window;
         }
 
-        _viewModel = new SearchViewModel(_engine, _iconCache, _historyStore, _logger, _dispatcher);
-        _viewModel.ApplyConfig(_config);
-        _viewModel.ActivationRequested += OnActivationRequested;
-        _viewModel.PinRequested += OnPinRequested;
+        if (_window is not null)
+        {
+            _window.Hidden -= OnWindowHidden;
+            _window = null;
+        }
 
+        _viewModel ??= CreateViewModel();
         _window = new SearchWindow(_windowPositioner, _viewModel);
         _window.Hidden += OnWindowHidden;
         return _window;
+    }
+
+    private SearchViewModel CreateViewModel()
+    {
+        var vm = new SearchViewModel(_engine, _iconCache, _historyStore, _logger, _dispatcher);
+        vm.ApplyConfig(_config);
+        vm.ActivationRequested += OnActivationRequested;
+        vm.PinRequested += OnPinRequested;
+        return vm;
     }
 
     private MonitorInfo ResolveMonitor()

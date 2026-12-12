@@ -8,6 +8,7 @@
         ShowInTaskbar="False"
         Topmost="True"
         ResizeMode="NoResize"
+        WindowStartupLocation="Manual"
         UseLayoutRounding="False"
         SnapsToDevicePixels="False">
     <Grid x:Name="RootGrid" Background="{x:Null}">

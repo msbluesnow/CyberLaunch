@@ -17,6 +17,16 @@ internal static unsafe class NativeMethods
     public const int WM_XBUTTONUP = 0x020C;
 
     public const int WM_HOTKEY = 0x0312;
+    public const uint WM_QUIT = 0x0012;
+    public const uint WM_APP = 0x8000;
+
+    public const int VK_LBUTTON = 0x01;
+    public const int VK_RBUTTON = 0x02;
+    public const int VK_MBUTTON = 0x04;
+    public const int VK_SHIFT = 0x10;
+    public const int VK_CONTROL = 0x11;
+    public const int VK_MENU = 0x12;
+    public const int VK_RWIN = 0x5C;
 
     public const uint LLKHF_EXTENDED = 0x00000001;
     public const uint LLKHF_LOWER_IL_INJECTED = 0x00000002;
@@ -62,6 +72,7 @@ internal static unsafe class NativeMethods
 
     public const int WM_COPYDATA = 0x004A;
     public const uint SMTO_ABORTIFHUNG = 0x0002;
+    public const uint PM_NOREMOVE = 0x0000;
     public const uint PM_REMOVE = 0x0001;
     public const uint QS_ALLINPUT = 0x04FF;
     public const uint WAIT_OBJECT_0 = 0x00000000;
@@ -76,9 +87,13 @@ internal static unsafe class NativeMethods
     public const uint SIIGBF_BIGGERSIZEOK = 0x00000001;
     public const uint SIIGBF_ICONONLY = 0x00000004;
 
+    public static readonly nint HWND_NOTOPMOST = new(-2);
     public static readonly nint HWND_TOPMOST = new(-1);
     public static readonly nint HWND_MESSAGE = new(-3);
     public static readonly nint HWND_TOP = nint.Zero;
+
+    public const int SW_RESTORE = 9;
+    public const uint ASFW_ANY = unchecked((uint)-1);
 
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;
@@ -394,6 +409,28 @@ internal static unsafe class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PostThreadMessageW(uint idThread, uint Msg, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowWindow(nint hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
+    [DllImport("user32.dll")]
+    public static extern nint SetActiveWindow(nint hWnd);
 
     [DllImport("user32.dll")]
     public static extern nint GetForegroundWindow();

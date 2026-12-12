@@ -327,6 +327,42 @@ public sealed class HybridSearchEngineTests
         Assert.Equal("zip-archive.7z", Assert.Single(customLayoutFile.Results).Title);
     }
 
+    [Fact]
+    public async Task SearchAsync_EverythingTimeout_FallsBackToWindowsSearchWithoutRetryingVariants()
+    {
+        var everything = new TimeoutFileProvider(SearchBackendKind.EverythingIpc);
+        var windows = new FakeFileProvider(
+            SearchBackendKind.WindowsSearchIndex,
+            available: true,
+            [new SearchResultItem("w1", "report-q4.pdf", @"C:\Docs", SearchResultKind.File, ActionType.LaunchApp, @"C:\Docs\report-q4.pdf")]);
+
+        var engine = new HybridSearchEngine(null, [everything, windows]);
+        var config = DefaultConfigFactory.CreateDefault();
+
+        // Query has multiple layout variants ("кузщке" + "report"), yet timed-out Everything must be called only once.
+        var res = await engine.SearchAsync("/кузщке", config, SearchFilterScope.Files);
+
+        Assert.Equal(1, everything.SearchCallCount);
+        Assert.Equal(SearchBackendKind.WindowsSearchIndex, res.BackendUsed);
+        Assert.Equal("report-q4.pdf", Assert.Single(res.Results).Title);
+    }
+
+    private sealed class TimeoutFileProvider(SearchBackendKind backend) : IFileSearchProvider
+    {
+        public int SearchCallCount { get; private set; }
+        public SearchBackendKind Backend => backend;
+        public bool IsAvailable() => true;
+
+        public Task<IReadOnlyList<SearchResultItem>> SearchAsync(
+            string query,
+            int maxResults,
+            CancellationToken cancellationToken)
+        {
+            SearchCallCount++;
+            return Task.FromException<IReadOnlyList<SearchResultItem>>(new TimeoutException("Simulated IPC timeout"));
+        }
+    }
+
     private sealed class StubQwertzConverter : IKeyboardLayoutConverter
     {
         public IReadOnlyList<string> ExpandAcrossInstalledLayouts(string query) =>

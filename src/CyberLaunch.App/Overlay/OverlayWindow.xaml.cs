@@ -40,6 +40,10 @@ public partial class OverlayWindow : Window
 
     public CyberOverlayCanvas Canvas => OverlayCanvas;
 
+    internal bool AllowClose { get; set; }
+    internal bool IsClosed { get; private set; }
+    internal nint Handle => new WindowInteropHelper(this).Handle;
+
     public SelectionMode SelectionMode { get; set; } = SelectionMode.HoverClick;
     public int HoverDwellMs { get; set; }
     public bool DismissOnDeactivate { get; set; } = true;
@@ -64,6 +68,11 @@ public partial class OverlayWindow : Window
         bool activate,
         bool playOpenAnimation)
     {
+        if (IsClosed)
+        {
+            return;
+        }
+
         _isHiding = false;
         _suppressDeactivate = true;
         try
@@ -71,6 +80,15 @@ public partial class OverlayWindow : Window
             StopDwellTimer();
             OverlayCanvas.ClearHoverState();
             OverlayCanvas.AllowFlickRelease = SelectionMode == SelectionMode.FlickRelease;
+
+            if (WindowState != WindowState.Normal)
+            {
+                WindowState = WindowState.Normal;
+            }
+
+            Topmost = true;
+            Opacity = 1.0;
+            RootGrid.Opacity = 1.0;
 
             Width = Math.Max(1.0, geometry.CanvasSize.Width);
             Height = Math.Max(1.0, geometry.CanvasSize.Height);
@@ -92,8 +110,10 @@ public partial class OverlayWindow : Window
 
             if (activate)
             {
-                Activate();
                 _windowPositioner.BringToFront(hwnd);
+                Activate();
+                Focus();
+                Keyboard.Focus(this);
             }
 
             if (playOpenAnimation && !DisableAllAnimations && !_reducedMotion)
@@ -213,8 +233,21 @@ public partial class OverlayWindow : Window
         }
     }
 
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!AllowClose)
+        {
+            e.Cancel = true;
+            HideOverlay();
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
     protected override void OnClosed(EventArgs e)
     {
+        IsClosed = true;
         StopDwellTimer();
         StopOpenAnimation();
         OverlayCanvas.StopAnimations();

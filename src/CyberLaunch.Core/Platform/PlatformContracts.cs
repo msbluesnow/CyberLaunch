@@ -107,6 +107,7 @@ public interface IWinKeyHookService : IDisposable
     event EventHandler? WinKeyTapped;
     void Install();
     void Uninstall();
+    void Reinstall();
     void ResetState();
 }
 
@@ -130,6 +131,7 @@ public interface IMouseButtonHookService : IDisposable
     event EventHandler? SideButtonPressed;
     void Install();
     void Uninstall();
+    void Reinstall();
 }
 
 public interface IMonitorService : IDisposable
@@ -176,5 +178,6 @@ public interface IWindowPositioner
     void ApplyToolWindowStyle(nint hwnd);
     void SetPhysicalBounds(nint hwnd, RectPx boundsPx, bool topmost = true, bool activate = false);
     void BringToFront(nint hwnd);
+    bool IsForegroundWindow(nint hwnd);
     void SetDwmTransitionsDisabled(nint hwnd, bool disabled);
 }

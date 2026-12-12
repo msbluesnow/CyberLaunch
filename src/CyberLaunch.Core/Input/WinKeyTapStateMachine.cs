@@ -3,7 +3,8 @@ namespace CyberLaunch.Core.Input;
 public enum WinKeyAction
 {
     PassThrough,
-    SuppressStartAndToggleOverlay
+    SuppressStartAndToggleOverlay,
+    SuppressStartOnly
 }
 
 public sealed class WinKeyTapStateMachine
@@ -11,13 +12,15 @@ public sealed class WinKeyTapStateMachine
     public const int VkLWin = 0x5B;
     public const int VkRWin = 0x5C;
     public const long StaleStateTimeoutMs = 1500;
+    public const long TapDebounceMs = 140;
 
     private long _lastLWinTimestampMs;
+    private long _lastToggleTimestampMs = long.MinValue / 2;
 
     public bool IsWinKeyDown { get; private set; }
     public bool ChordUsed { get; private set; }
 
-    public WinKeyAction OnKeyDown(int vkCode, bool isInjected, long timestampMs)
+    public WinKeyAction OnKeyDown(int vkCode, bool isInjected, long timestampMs, bool otherModifiersDown = false)
     {
         if (isInjected)
         {
@@ -34,7 +37,11 @@ public sealed class WinKeyTapStateMachine
             if (!IsWinKeyDown)
             {
                 IsWinKeyDown = true;
-                ChordUsed = false;
+                ChordUsed = otherModifiersDown;
+            }
+            else if (otherModifiersDown)
+            {
+                ChordUsed = true;
             }
 
             _lastLWinTimestampMs = timestampMs;
@@ -49,7 +56,7 @@ public sealed class WinKeyTapStateMachine
         return WinKeyAction.PassThrough;
     }
 
-    public WinKeyAction OnKeyUp(int vkCode, bool isInjected, long timestampMs)
+    public WinKeyAction OnKeyUp(int vkCode, bool isInjected, long timestampMs, bool mouseButtonDown = false)
     {
         if (isInjected)
         {
@@ -67,9 +74,20 @@ public sealed class WinKeyTapStateMachine
             return WinKeyAction.PassThrough;
         }
 
-        var shouldToggle = IsWinKeyDown && !ChordUsed;
+        var shouldSuppress = IsWinKeyDown && !ChordUsed && !mouseButtonDown;
         Reset();
-        return shouldToggle ? WinKeyAction.SuppressStartAndToggleOverlay : WinKeyAction.PassThrough;
+        if (!shouldSuppress)
+        {
+            return WinKeyAction.PassThrough;
+        }
+
+        if (timestampMs >= _lastToggleTimestampMs && (timestampMs - _lastToggleTimestampMs) < TapDebounceMs)
+        {
+            return WinKeyAction.SuppressStartOnly;
+        }
+
+        _lastToggleTimestampMs = timestampMs;
+        return WinKeyAction.SuppressStartAndToggleOverlay;
     }
 
     public void OnMouseButtonDown()

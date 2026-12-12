@@ -6,8 +6,11 @@ using CyberLaunch.Platform.Native;
 
 namespace CyberLaunch.Platform.Display;
 
-public sealed class Win32WindowPositioner : IWindowPositioner
+public sealed unsafe class Win32WindowPositioner : IWindowPositioner
 {
+    private const ushort DummySentinelVk = 0xE8;
+    private static readonly nuint FocusUnlockExtraInfo = new(0x434C4655);
+
     private readonly ILogger? _logger;
 
     public Win32WindowPositioner(ILogger? logger = null)
@@ -75,6 +78,9 @@ public sealed class Win32WindowPositioner : IWindowPositioner
         }
     }
 
+    public bool IsForegroundWindow(nint hwnd) =>
+        hwnd != nint.Zero && NativeMethods.GetForegroundWindow() == hwnd;
+
     public void BringToFront(nint hwnd)
     {
         if (hwnd == nint.Zero)
@@ -82,22 +88,21 @@ public sealed class Win32WindowPositioner : IWindowPositioner
             return;
         }
 
+        if (NativeMethods.IsIconic(hwnd))
+        {
+            _ = NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
+        }
+
+        _ = NativeMethods.AllowSetForegroundWindow(NativeMethods.ASFW_ANY);
+
+        // Attempt 1: standard AttachThreadInput + SetForegroundWindow.
         var fgHwnd = NativeMethods.GetForegroundWindow();
         var curTid = NativeMethods.GetCurrentThreadId();
         var fgTid = fgHwnd != nint.Zero ? NativeMethods.GetWindowThreadProcessId(fgHwnd, out _) : 0u;
         var attached = fgTid != 0 && fgTid != curTid && NativeMethods.AttachThreadInput(curTid, fgTid, true);
         try
         {
-            _ = NativeMethods.SetWindowPos(
-                hwnd,
-                NativeMethods.HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW);
-            _ = NativeMethods.BringWindowToTop(hwnd);
-            _ = NativeMethods.SetForegroundWindow(hwnd);
+            PromoteAndActivate(hwnd);
         }
         finally
         {
@@ -106,6 +111,122 @@ public sealed class Win32WindowPositioner : IWindowPositioner
                 _ = NativeMethods.AttachThreadInput(curTid, fgTid, false);
             }
         }
+
+        if (NativeMethods.GetForegroundWindow() == hwnd)
+        {
+            return;
+        }
+
+        // Attempt 2: when fgHwnd == 0, Desktop/Taskbar (Progman/WorkerW/Shell_TrayWnd), or after Win+D,
+        // Windows denies foreground changes until an Alt key event satisfies the foreground lock check.
+        SendAltKeyInput(keyUp: false);
+        try
+        {
+            PromoteAndActivate(hwnd);
+            if (NativeMethods.GetForegroundWindow() != hwnd)
+            {
+                // Ensure no other window activates its Alt menu bar when Alt is released.
+                SendDummySentinelTap();
+            }
+        }
+        finally
+        {
+            SendAltKeyInput(keyUp: true);
+        }
+
+        if (NativeMethods.GetForegroundWindow() == hwnd)
+        {
+            return;
+        }
+
+        // Attempt 3: foreground may belong to an elevated (UIPI) window; ensure TopMost Z-order still wins visually.
+        _ = NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+        _ = NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_NOACTIVATE);
+    }
+
+    private static void PromoteAndActivate(nint hwnd)
+    {
+        _ = NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW);
+        _ = NativeMethods.BringWindowToTop(hwnd);
+        _ = NativeMethods.SetForegroundWindow(hwnd);
+        _ = NativeMethods.SetActiveWindow(hwnd);
+    }
+
+    private static void SendAltKeyInput(bool keyUp)
+    {
+        var input = new NativeMethods.INPUT
+        {
+            type = NativeMethods.INPUT_KEYBOARD,
+            u = new NativeMethods.INPUTUNION
+            {
+                ki = new NativeMethods.KEYBDINPUT
+                {
+                    wVk = NativeMethods.VK_MENU,
+                    wScan = 0,
+                    dwFlags = NativeMethods.KEYEVENTF_EXTENDEDKEY | (keyUp ? NativeMethods.KEYEVENTF_KEYUP : 0),
+                    time = 0,
+                    dwExtraInfo = FocusUnlockExtraInfo
+                }
+            }
+        };
+        _ = NativeMethods.SendInput(1, &input, sizeof(NativeMethods.INPUT));
+    }
+
+    private static void SendDummySentinelTap()
+    {
+        var inputs = stackalloc NativeMethods.INPUT[2];
+        inputs[0] = new NativeMethods.INPUT
+        {
+            type = NativeMethods.INPUT_KEYBOARD,
+            u = new NativeMethods.INPUTUNION
+            {
+                ki = new NativeMethods.KEYBDINPUT
+                {
+                    wVk = DummySentinelVk,
+                    wScan = 0,
+                    dwFlags = 0,
+                    time = 0,
+                    dwExtraInfo = FocusUnlockExtraInfo
+                }
+            }
+        };
+        inputs[1] = new NativeMethods.INPUT
+        {
+            type = NativeMethods.INPUT_KEYBOARD,
+            u = new NativeMethods.INPUTUNION
+            {
+                ki = new NativeMethods.KEYBDINPUT
+                {
+                    wVk = DummySentinelVk,
+                    wScan = 0,
+                    dwFlags = NativeMethods.KEYEVENTF_KEYUP,
+                    time = 0,
+                    dwExtraInfo = FocusUnlockExtraInfo
+                }
+            }
+        };
+        _ = NativeMethods.SendInput(2, inputs, sizeof(NativeMethods.INPUT));
     }
 
     public void SetDwmTransitionsDisabled(nint hwnd, bool disabled)

@@ -28,6 +28,9 @@ public sealed unsafe class IconExtractor : IIconExtractor
         }
 
         var hIcon = nint.Zero;
+        var comHr = NativeMethods.CoInitializeEx(nint.Zero, NativeMethods.COINIT_APARTMENTTHREADED);
+        var shouldUninitialize = comHr == NativeMethods.S_OK || comHr == NativeMethods.S_FALSE;
+
         try
         {
             var resolved = ResolveTarget(target);
@@ -75,6 +78,11 @@ public sealed unsafe class IconExtractor : IIconExtractor
             if (hIcon != nint.Zero)
             {
                 _ = NativeMethods.DestroyIcon(hIcon);
+            }
+
+            if (shouldUninitialize)
+            {
+                NativeMethods.CoUninitialize();
             }
         }
     }

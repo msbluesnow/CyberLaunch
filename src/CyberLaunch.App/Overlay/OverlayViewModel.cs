@@ -94,7 +94,6 @@ public sealed class OverlayViewModel : INotifyPropertyChanged
     public void ApplyConfig(AppConfig config)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
-        _iconCache.Clear();
         _session.ResetToRoot(_config.RootMenu);
         RecomputeGeometry();
         RaiseAllChanged();

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -17,9 +18,13 @@ public sealed class WindowsSearchProvider : IFileSearchProvider
     private static readonly Lazy<Type?> AdodbConnectionType = new(
         static () => Type.GetTypeFromProgID("ADODB.Connection"),
         LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly TimeSpan ServiceCheckCacheTtl = TimeSpan.FromSeconds(10);
 
+    private readonly object _serviceCheckGate = new();
     private readonly ILogger? _logger;
     private volatile bool _knownDead;
+    private long _lastServiceCheckTimestamp;
+    private bool _lastServiceRunning;
 
     public WindowsSearchProvider(ILogger? logger = null)
     {
@@ -35,14 +40,25 @@ public sealed class WindowsSearchProvider : IFileSearchProvider
             return false;
         }
 
-        var serviceRunning = TryCheckWSearchServiceRunning();
-        if (serviceRunning.HasValue)
+        lock (_serviceCheckGate)
         {
-            _knownDead = !serviceRunning.Value;
-            return serviceRunning.Value;
-        }
+            if (_lastServiceCheckTimestamp != 0 &&
+                Stopwatch.GetElapsedTime(_lastServiceCheckTimestamp) < ServiceCheckCacheTtl)
+            {
+                return _lastServiceRunning && !_knownDead;
+            }
 
-        return !_knownDead;
+            var serviceRunning = TryCheckWSearchServiceRunning();
+            if (serviceRunning.HasValue)
+            {
+                _lastServiceRunning = serviceRunning.Value;
+                _lastServiceCheckTimestamp = Stopwatch.GetTimestamp();
+                _knownDead = !serviceRunning.Value;
+                return serviceRunning.Value;
+            }
+
+            return !_knownDead;
+        }
     }
 
     public Task<IReadOnlyList<SearchResultItem>> SearchAsync(

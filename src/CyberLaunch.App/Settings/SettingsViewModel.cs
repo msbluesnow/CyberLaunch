@@ -2933,7 +2933,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     {
         var previousLanguage = SelectedLanguageCode;
         _config = ConfigValidator.Normalize(nextConfig);
-        _configStore.Save(_config);
+        if (_onConfigChanged is null)
+        {
+            _configStore.Save(_config);
+        }
+
         _menuSession.ResetToRoot(_config.RootMenu);
         RefreshAllCollections();
         RecomputeGeometry(notifyCanvas: true);
@@ -3040,7 +3044,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     private void CommitConfigEdit(bool recomputeLayout)
     {
         _config = ConfigValidator.Normalize(_config);
-        _configStore.Save(_config);
+        if (_onConfigChanged is null)
+        {
+            _configStore.Save(_config);
+        }
 
         if (recomputeLayout)
         {

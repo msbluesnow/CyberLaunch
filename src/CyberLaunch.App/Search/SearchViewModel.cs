@@ -100,6 +100,10 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
     private static readonly Brush ModeSky = Frozen(0x38, 0xBD, 0xF8, 255);
     private static readonly Brush ModeAmber = Frozen(0xFB, 0xBF, 0x24, 255);
     private static readonly Brush KindViolet = Frozen(0xA7, 0x8B, 0xFA, 255);
+    private static readonly Brush ModeBgEmerald = Frozen(0x34, 0xD3, 0x99, 40);
+    private static readonly Brush ModeBgSky = Frozen(0x38, 0xBD, 0xF8, 40);
+    private static readonly Brush ModeBgAmber = Frozen(0xFB, 0xBF, 0x24, 40);
+    private static readonly Brush ModeBgCyan = Frozen(0x00, 0xE5, 0xFF, 36);
 
     private readonly IHybridSearchEngine _engine;
     private readonly IconCacheService _iconCache;
@@ -229,10 +233,10 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
 
     public Brush ModeBackground => _backend switch
     {
-        SearchBackendKind.EverythingIpc => Frozen(0x34, 0xD3, 0x99, 40),
-        SearchBackendKind.WindowsSearchIndex => Frozen(0x38, 0xBD, 0xF8, 40),
-        SearchBackendKind.None => Frozen(0xFB, 0xBF, 0x24, 40),
-        _ => Frozen(0x00, 0xE5, 0xFF, 36)
+        SearchBackendKind.EverythingIpc => ModeBgEmerald,
+        SearchBackendKind.WindowsSearchIndex => ModeBgSky,
+        SearchBackendKind.None => ModeBgAmber,
+        _ => ModeBgCyan
     };
 
     private static LocalizationManager Loc => LocalizationManager.Instance;
@@ -318,7 +322,7 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
         RefreshState();
     }
 
-    /// <summary>Cancels and disposes the pending debounce / search so no timer or task outlives the palette.</summary>
+    /// <summary>Cancels any pending debounce / search without disposing the CTS while tasks may still inspect its token.</summary>
     public void CancelPending()
     {
         var cts = Interlocked.Exchange(ref _cts, null);
@@ -334,8 +338,6 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
         catch (ObjectDisposedException)
         {
         }
-
-        cts.Dispose();
     }
 
     public void MoveSelection(int delta)
@@ -481,7 +483,12 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
             if (config.Search.SaveHistory && _historyStore is not null)
             {
                 var ctsHistory = new CancellationTokenSource();
-                _cts = ctsHistory;
+                var prevHistory = Interlocked.Exchange(ref _cts, ctsHistory);
+                if (prevHistory is not null)
+                {
+                    try { prevHistory.Cancel(); } catch (ObjectDisposedException) { }
+                }
+
                 _ = LoadRecentHistoryAsync(scope, ctsHistory);
                 return;
             }
@@ -494,7 +501,12 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
 
         _isShowingRecentHistory = false;
         var cts = new CancellationTokenSource();
-        _cts = cts;
+        var prevCts = Interlocked.Exchange(ref _cts, cts);
+        if (prevCts is not null)
+        {
+            try { prevCts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
         RefreshState();
         _ = RunSearchAsync(raw, effective, scope, config, cts);
     }
@@ -538,6 +550,11 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
         catch (Exception ex)
         {
             _logger?.Warn($"Failed to load recent search history: {ex.Message}");
+        }
+        finally
+        {
+            _ = Interlocked.CompareExchange(ref _cts, null, cts);
+            cts.Dispose();
         }
     }
 
@@ -633,17 +650,34 @@ public sealed class SearchViewModel : INotifyPropertyChanged, IDisposable
                 }
             }).ConfigureAwait(false);
         }
+        finally
+        {
+            _ = Interlocked.CompareExchange(ref _cts, null, cts);
+            cts.Dispose();
+        }
     }
 
-    private Task RunOnDispatcherAsync(Action action)
+    private async Task RunOnDispatcherAsync(Action action)
     {
+        if (_disposed || _dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
         if (_dispatcher.CheckAccess())
         {
             action();
-            return Task.CompletedTask;
+            return;
         }
 
-        return _dispatcher.InvokeAsync(action, DispatcherPriority.Normal).Task;
+        try
+        {
+            await _dispatcher.InvokeAsync(action, DispatcherPriority.Normal).Task.ConfigureAwait(false);
+        }
+        catch (TaskCanceledException)
+        {
+            // Dispatcher shut down while UI update was queued.
+        }
     }
 
     private ImageSource?[] PreloadIcons(IReadOnlyList<SearchResultItem> items, CancellationToken token)

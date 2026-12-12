@@ -93,7 +93,11 @@ public sealed class InstalledAppsProvider : IInstalledAppsProvider
 
         staThread.SetApartmentState(ApartmentState.STA);
         staThread.Start();
-        staThread.Join();
+        if (!staThread.Join(TimeSpan.FromSeconds(10)))
+        {
+            _logger?.Warn("Installed apps scan timed out after 10s on STA worker.");
+            return [];
+        }
 
         if (captured is not null)
         {
