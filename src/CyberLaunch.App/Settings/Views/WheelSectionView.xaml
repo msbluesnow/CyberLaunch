@@ -63,85 +63,111 @@
                             Click="OnOpenTaskbarPickerClick" />
                 </Grid>
 
-                <ListBox ItemsSource="{Binding Slices}"
+                <ListBox x:Name="SlotsListBox"
+                         ItemsSource="{Binding Slices}"
                          SelectedIndex="{Binding SelectedSlotIndex, Mode=TwoWay}"
-                         MaxHeight="292">
+                         MaxHeight="292"
+                         AllowDrop="True"
+                         PreviewMouseLeftButtonDown="OnSlotsListPreviewMouseLeftButtonDown"
+                         PreviewMouseMove="OnSlotsListPreviewMouseMove"
+                         PreviewMouseLeftButtonUp="OnSlotsListPreviewMouseLeftButtonUp"
+                         DragOver="OnSlotsListDragOver"
+                         DragLeave="OnSlotsListDragLeave"
+                         Drop="OnSlotsListDrop"
+                         MouseDoubleClick="OnSlotsListMouseDoubleClick">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Grid Height="26">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="24" />
-                                    <ColumnDefinition Width="28" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+                            <Border x:Name="DropRowBorder"
+                                    CornerRadius="6"
+                                    Padding="4,1"
+                                    BorderThickness="1"
+                                    Background="Transparent"
+                                    BorderBrush="Transparent">
+                                <Grid Height="26">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="24" />
+                                        <ColumnDefinition Width="28" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
 
-                                <TextBlock Grid.Column="0"
-                                           Text="{Binding DisplayNumber}"
-                                           Foreground="#64748B"
-                                           FontSize="11.5"
-                                           FontWeight="SemiBold"
-                                           VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding DisplayNumber}"
+                                               Foreground="#64748B"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
 
-                                <Grid Grid.Column="1" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                    <Border CornerRadius="5"
-                                            Background="#152033"
-                                            BorderBrush="#2E3F5B"
-                                            BorderThickness="1"
-                                            Visibility="{Binding ShowFallbackDot, Converter={StaticResource BoolToVis}}">
-                                        <Ellipse Width="5" Height="5" Fill="#3A4D6B" />
+                                    <Grid Grid.Column="1" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <Border CornerRadius="5"
+                                                Background="#152033"
+                                                BorderBrush="#2E3F5B"
+                                                BorderThickness="1"
+                                                Visibility="{Binding ShowFallbackDot, Converter={StaticResource BoolToVis}}">
+                                            <Ellipse Width="5" Height="5" Fill="#3A4D6B" />
+                                        </Border>
+                                        <Path Data="{Binding VectorIconGeometry}"
+                                              Width="15"
+                                              Height="15"
+                                              Stretch="Uniform"
+                                              Stroke="{Binding AccentColor, Converter={StaticResource HexToBrush}}"
+                                              StrokeThickness="1.5"
+                                              StrokeLineJoin="Round"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              Visibility="{Binding HasVectorIcon, Converter={StaticResource BoolToVis}}" />
+                                        <Image Source="{Binding Icon}"
+                                               Width="18"
+                                               Height="18"
+                                               RenderOptions.BitmapScalingMode="HighQuality"
+                                               Visibility="{Binding ShowImageIcon, Converter={StaticResource BoolToVis}}" />
+                                        <Ellipse Width="6"
+                                                 Height="6"
+                                                 HorizontalAlignment="Right"
+                                                 VerticalAlignment="Bottom"
+                                                 Margin="0,0,-2,-2"
+                                                 Stroke="#0B111C"
+                                                 StrokeThickness="1"
+                                                 Fill="{Binding AccentColor, Converter={StaticResource HexToBrush}}"
+                                                 Visibility="{Binding HasAccentOverride, Converter={StaticResource BoolToVis}}" />
+                                    </Grid>
+
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding Label}"
+                                               Foreground="#F1F5F9"
+                                               FontSize="12.5"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+
+                                    <Border Grid.Column="3"
+                                            Style="{StaticResource WarningBadgeStyle}"
+                                            Margin="6,0,0,0"
+                                            Padding="6,1"
+                                            ToolTip="{loc:Tr studio.wheel.missingOnPcTooltip}"
+                                            Visibility="{Binding IsTargetMissing, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="⚠" FontSize="11" />
                                     </Border>
-                                    <Path Data="{Binding VectorIconGeometry}"
-                                          Width="15"
-                                          Height="15"
-                                          Stretch="Uniform"
-                                          Stroke="{Binding AccentColor, Converter={StaticResource HexToBrush}}"
-                                          StrokeThickness="1.5"
-                                          StrokeLineJoin="Round"
-                                          StrokeStartLineCap="Round"
-                                          StrokeEndLineCap="Round"
-                                          Visibility="{Binding HasVectorIcon, Converter={StaticResource BoolToVis}}" />
-                                    <Image Source="{Binding Icon}"
-                                           Width="18"
-                                           Height="18"
-                                           RenderOptions.BitmapScalingMode="HighQuality"
-                                           Visibility="{Binding ShowImageIcon, Converter={StaticResource BoolToVis}}" />
-                                    <Ellipse Width="6"
-                                             Height="6"
-                                             HorizontalAlignment="Right"
-                                             VerticalAlignment="Bottom"
-                                             Margin="0,0,-2,-2"
-                                             Stroke="#0B111C"
-                                             StrokeThickness="1"
-                                             Fill="{Binding AccentColor, Converter={StaticResource HexToBrush}}"
-                                             Visibility="{Binding HasAccentOverride, Converter={StaticResource BoolToVis}}" />
+
+                                    <Border Grid.Column="4"
+                                            Style="{StaticResource BadgePillStyle}"
+                                            Margin="6,0,0,0"
+                                            MaxWidth="150"
+                                            Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding BadgeText}" FontSize="10" TextTrimming="CharacterEllipsis" />
+                                    </Border>
                                 </Grid>
-
-                                <TextBlock Grid.Column="2"
-                                           Text="{Binding Label}"
-                                           Foreground="#F1F5F9"
-                                           FontSize="12.5"
-                                           VerticalAlignment="Center"
-                                           TextTrimming="CharacterEllipsis" />
-
-                                <Border Grid.Column="3"
-                                        Style="{StaticResource WarningBadgeStyle}"
-                                        Margin="6,0,0,0"
-                                        Padding="6,1"
-                                        ToolTip="{loc:Tr studio.wheel.missingOnPcTooltip}"
-                                        Visibility="{Binding IsTargetMissing, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="⚠" FontSize="11" />
-                                </Border>
-
-                                <Border Grid.Column="4"
-                                        Style="{StaticResource BadgePillStyle}"
-                                        Margin="6,0,0,0"
-                                        MaxWidth="150"
-                                        Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="{Binding BadgeText}" FontSize="10" TextTrimming="CharacterEllipsis" />
-                                </Border>
-                            </Grid>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding DropHighlight}" Value="Reorder">
+                                    <Setter TargetName="DropRowBorder" Property="Background" Value="#1F00E5FF" />
+                                    <Setter TargetName="DropRowBorder" Property="BorderBrush" Value="#00E5FF" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding DropHighlight}" Value="MoveIntoSubmenu">
+                                    <Setter TargetName="DropRowBorder" Property="Background" Value="#2934D399" />
+                                    <Setter TargetName="DropRowBorder" Property="BorderBrush" Value="#34D399" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>

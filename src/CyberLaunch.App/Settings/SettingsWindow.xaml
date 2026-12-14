@@ -151,24 +151,108 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <Button Grid.Column="0"
-                            Content="{loc:Tr studio.backButton}"
-                            Padding="11,5"
+                    <Border Grid.Column="0"
+                            CornerRadius="8"
                             Margin="0,0,12,0"
                             VerticalAlignment="Center"
-                            IsEnabled="{Binding CanGoBack}"
-                            Click="OnBackButtonClick" />
+                            BorderThickness="1.5">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="BorderBrush" Value="Transparent" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsBackDropTargetHighlighted}" Value="True">
+                                        <Setter Property="Background" Value="#2934D399" />
+                                        <Setter Property="BorderBrush" Value="#34D399" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Button x:Name="BackButton"
+                                Content="{loc:Tr studio.backButton}"
+                                Padding="11,5"
+                                AllowDrop="True"
+                                IsEnabled="{Binding CanGoBack}"
+                                Click="OnBackButtonClick"
+                                DragOver="OnBackButtonDragOver"
+                                DragLeave="OnBackButtonDragLeave"
+                                Drop="OnBackButtonDrop" />
+                    </Border>
 
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <TextBlock Text="{loc:Tr studio.currentLevel}"
                                    Foreground="#64748B"
                                    FontSize="9.5"
                                    FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding BreadcrumbText}"
-                                   Foreground="#67F2FF"
-                                   FontSize="13"
-                                   FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis" />
+                        <ItemsControl x:Name="BreadcrumbsItemsControl" ItemsSource="{Binding BreadcrumbSegments}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text=" › "
+                                                   Foreground="#475569"
+                                                   FontSize="13"
+                                                   VerticalAlignment="Center"
+                                                   Visibility="{Binding ShowSeparator, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="{Binding Title}"
+                                                   Foreground="#67F2FF"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"
+                                                   Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVis}}" />
+                                        <Button Content="{Binding Title}"
+                                                Tag="{Binding Depth}"
+                                                AllowDrop="True"
+                                                Cursor="Hand"
+                                                Padding="6,2"
+                                                Margin="0,-2"
+                                                FontSize="13"
+                                                FontWeight="SemiBold"
+                                                ToolTip="{loc:Tr studio.wheel.breadcrumbDropTooltip}"
+                                                Visibility="{Binding IsCurrent, Converter={StaticResource InverseBoolToVis}}"
+                                                Click="OnBreadcrumbSegmentClick"
+                                                DragOver="OnBreadcrumbSegmentDragOver"
+                                                DragLeave="OnBreadcrumbSegmentDragLeave"
+                                                Drop="OnBreadcrumbSegmentDrop">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="CrumbBd"
+                                                            Background="Transparent"
+                                                            BorderBrush="Transparent"
+                                                            BorderThickness="1"
+                                                            CornerRadius="6"
+                                                            Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="CrumbBd" Property="Background" Value="#18263E" />
+                                                            <Setter TargetName="CrumbBd" Property="BorderBrush" Value="#2E4266" />
+                                                            <Setter Property="Foreground" Value="#E2E8F0" />
+                                                        </Trigger>
+                                                        <DataTrigger Binding="{Binding IsDropTargetHighlighted}" Value="True">
+                                                            <Setter TargetName="CrumbBd" Property="Background" Value="#2934D399" />
+                                                            <Setter TargetName="CrumbBd" Property="BorderBrush" Value="#34D399" />
+                                                            <Setter Property="Foreground" Value="#6EE7B7" />
+                                                        </DataTrigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                            <Button.Style>
+                                                <Style TargetType="Button">
+                                                    <Setter Property="Foreground" Value="#94A3B8" />
+                                                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -217,6 +301,7 @@
                     <Viewbox Stretch="Uniform" Margin="22">
                         <controls:CyberOverlayCanvas x:Name="PreviewCanvas"
                                                      IsDesignMode="True"
+                                                     AllowSlotDrag="{Binding IsWheelSettingsActive}"
                                                      AllowDrop="True"
                                                      DisableAllAnimations="{Binding DisableAllAnimations}"
                                                      ShowSearchButton="{Binding SearchEnabled}"

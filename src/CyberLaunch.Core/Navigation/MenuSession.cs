@@ -21,7 +21,9 @@ public sealed class MenuSession
     private readonly Stack<(MenuNode Node, int ParentSlotIndex)> _stack = new();
     private MenuNode _root = new();
 
+    public MenuNode RootNode => _root;
     public MenuNode CurrentNode => _stack.Count > 0 ? _stack.Peek().Node : _root;
+    public MenuNode? ParentNode => CanGoBack ? GetNodeAtDepth(Depth - 1) : null;
     public IReadOnlyList<SliceItem> CurrentSlices => CurrentNode.Slices;
     public int Depth => _stack.Count;
     public bool CanGoBack => _stack.Count > 0;
@@ -97,6 +99,36 @@ public sealed class MenuSession
         }
 
         _stack.Pop();
+        return true;
+    }
+
+    public MenuNode? GetNodeAtDepth(int depth)
+    {
+        if (depth == 0)
+        {
+            return _root;
+        }
+
+        if (depth < 0 || depth > _stack.Count)
+        {
+            return null;
+        }
+
+        return _stack.Reverse().ElementAt(depth - 1).Node;
+    }
+
+    public bool NavigateToDepth(int depth)
+    {
+        if (depth < 0 || depth >= Depth)
+        {
+            return false;
+        }
+
+        while (_stack.Count > depth)
+        {
+            _stack.Pop();
+        }
+
         return true;
     }
 

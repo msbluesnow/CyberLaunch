@@ -79,6 +79,46 @@ public sealed class LanguageOption : INotifyPropertyChanged
     public override string ToString() => DisplayName;
 }
 
+public enum SlotDropHighlight
+{
+    None,
+    Reorder,
+    MoveIntoSubmenu
+}
+
+public sealed class BreadcrumbSegmentViewModel : INotifyPropertyChanged
+{
+    private bool _isDropTargetHighlighted;
+
+    public BreadcrumbSegmentViewModel(int depth, string title, bool isCurrent, bool showSeparator)
+    {
+        Depth = depth;
+        Title = title;
+        IsCurrent = isCurrent;
+        ShowSeparator = showSeparator;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public int Depth { get; }
+    public string Title { get; }
+    public bool IsCurrent { get; }
+    public bool ShowSeparator { get; }
+
+    public bool IsDropTargetHighlighted
+    {
+        get => _isDropTargetHighlighted;
+        set
+        {
+            if (_isDropTargetHighlighted != value)
+            {
+                _isDropTargetHighlighted = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsDropTargetHighlighted)));
+            }
+        }
+    }
+}
+
 public sealed class SliceSlotItemViewModel : INotifyPropertyChanged
 {
     private readonly Func<string, string> _translate;
@@ -87,6 +127,7 @@ public sealed class SliceSlotItemViewModel : INotifyPropertyChanged
     private ImageSource? _icon;
     private bool _iconResolved;
     private bool _isTargetMissing;
+    private SlotDropHighlight _dropHighlight;
 
     public SliceSlotItemViewModel(
         int index,
@@ -165,11 +206,25 @@ public sealed class SliceSlotItemViewModel : INotifyPropertyChanged
 
     public bool IsTargetMissing => _isTargetMissing;
 
+    public SlotDropHighlight DropHighlight
+    {
+        get => _dropHighlight;
+        set
+        {
+            if (_dropHighlight != value)
+            {
+                _dropHighlight = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DropHighlight)));
+            }
+        }
+    }
+
     public void Refresh(int index)
     {
         Index = index;
         _iconResolved = false;
         _icon = null;
+        _dropHighlight = SlotDropHighlight.None;
         _isTargetMissing = ComputeIsTargetMissing();
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
     }

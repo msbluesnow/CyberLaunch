@@ -3,7 +3,7 @@
     "code": "en",
     "nativeName": "English",
     "englishName": "English",
-    "version": "1.2.1"
+    "version": "1.2.2"
   },
   "strings": {
     "common.ok": "OK",
@@ -111,11 +111,18 @@
     "studio.wheel.statusTaskbarAdded": "Added \"{0}\" to wheel",
     "studio.wheel.statusDropped": "Assigned {0} dropped item(s)",
     "studio.wheel.statusReordered": "Moved slice {0} to position {1}",
+    "studio.wheel.statusMovedToSubmenu": "Moved \"{0}\" into \"{1}\"",
+    "studio.wheel.statusMovedToParent": "Moved \"{0}\" to \"{1}\"",
+    "studio.wheel.statusSubmenuFull": "Submenu \"{0}\" is full (max {1} slices).",
+    "studio.wheel.statusTargetLevelFull": "Level \"{0}\" is full (max {1} slices).",
+    "studio.wheel.dropIntoSubmenuCue": "Move into {0}",
+    "studio.wheel.dropToParentCue": "Move up to {0}",
+    "studio.wheel.breadcrumbDropTooltip": "Click to open level • Drop an item here to move it to this level",
     "studio.wheel.accentColor": "Slice accent color",
     "studio.wheel.accentThemeDefault": "Theme default",
     "studio.wheel.vectorIcon": "Built-in vector icon",
     "studio.wheel.vectorIconAuto": "Auto",
-    "studio.wheel.dragReorderHint": "Drag slices on preview to reorder, or drop files onto a slice.",
+    "studio.wheel.dragReorderHint": "Drag items onto a submenu to move inside, onto Center/Back to move up a level, or onto another slot to reorder (hold Shift to reorder over a submenu).",
     "studio.wheel.quickActionsHint": "Live wheel: Shift+Click runs as Admin • Ctrl+Click edits slot",
 
     "icons.folder": "Folder",

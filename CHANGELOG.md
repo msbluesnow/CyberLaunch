@@ -5,6 +5,16 @@ All notable changes to **Cyber Launch** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-12-15
+
+### Added
+- **Drag-and-Drop Between Wheel Items & Submenus (Wheel Settings Only)**:
+  - Drag any non-empty item onto a **Submenu** slice (or row in the **Wheel** slot list) to move it directly inside that folder, filling the first empty slot or appending up to 12 items with an emerald highlight and floating cue (`→ <Submenu>`).
+  - Drag any item inside a submenu onto the **Center Hub**, **`← Back`** button, or any clickable **Breadcrumb** level to pull it back out to a parent/ancestor menu (`↑ <Parent>`).
+  - Dragging onto regular slices reorders as before; hold `Shift` while dragging onto a submenu to force reordering instead of moving inside.
+  - Dragging and dropping hierarchy moves are strictly enabled only in **Studio → Wheel** (`IsWheelSettingsActive == true`), remaining completely locked out on the live desktop wheel and other Studio tabs.
+- **Core Hierarchy Operations & Tests**: Added `MenuTreeOperations` (`MoveSliceIntoSubmenu`, `MoveSliceToAncestor`, `MoveSliceToParent`, `ReorderSlice`) and `MenuSession` ancestor/depth helpers with full unit-test coverage.
+
 ## [1.2.1] - 2026-12-12
 
 ### Fixed
@@ -58,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dynamic JSON Localization**: Bundled `en` and `ru` locales with runtime hot-reload and custom JSON locale discovery.
 - **Per-User WiX v5 `.msi` Installer & Portable `.zip`**: Self-contained `.NET 8` Windows x64 distribution with `SHA256SUMS.txt`.
 
+[1.2.2]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.2.2
 [1.2.1]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.2.1
 [1.2.0]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.2.0
 [1.1.0]: https://github.com/msbluesnow/CyberLaunch/releases/tag/v1.1.0

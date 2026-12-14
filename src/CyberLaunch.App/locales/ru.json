@@ -3,7 +3,7 @@
     "code": "ru",
     "nativeName": "Русский",
     "englishName": "Russian",
-    "version": "1.2.1"
+    "version": "1.2.2"
   },
   "strings": {
     "common.ok": "ОК",
@@ -111,11 +111,18 @@
     "studio.wheel.statusTaskbarAdded": "«{0}» добавлено в колесо",
     "studio.wheel.statusDropped": "Назначено элементов: {0}",
     "studio.wheel.statusReordered": "Слот {0} перемещён на позицию {1}",
+    "studio.wheel.statusMovedToSubmenu": "«{0}» перемещено в «{1}»",
+    "studio.wheel.statusMovedToParent": "«{0}» перемещено на уровень «{1}»",
+    "studio.wheel.statusSubmenuFull": "Подменю «{0}» заполнено (максимум {1} слотов).",
+    "studio.wheel.statusTargetLevelFull": "Уровень «{0}» заполнен (максимум {1} слотов).",
+    "studio.wheel.dropIntoSubmenuCue": "В папку «{0}»",
+    "studio.wheel.dropToParentCue": "На уровень «{0}»",
+    "studio.wheel.breadcrumbDropTooltip": "Нажмите, чтобы перейти • Перетащите элемент сюда, чтобы перенести его на этот уровень",
     "studio.wheel.accentColor": "Цвет акцента слота",
     "studio.wheel.accentThemeDefault": "По теме",
     "studio.wheel.vectorIcon": "Встроенная векторная иконка",
     "studio.wheel.vectorIconAuto": "Авто",
-    "studio.wheel.dragReorderHint": "Перетаскивайте дольки на превью для смены порядка или бросайте файлы прямо на слот.",
+    "studio.wheel.dragReorderHint": "Перетаскивайте элементы на подменю (внутрь папки), на центр/«Назад» (на уровень выше) или на другой слот для смены порядка (Shift — сменить порядок вместо переноса).",
     "studio.wheel.quickActionsHint": "В колесе: Shift+клик — от администратора • Ctrl+клик — редактировать слот",
 
     "icons.folder": "Папка",

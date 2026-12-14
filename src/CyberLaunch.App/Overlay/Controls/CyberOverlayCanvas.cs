@@ -34,6 +34,38 @@ public sealed class SlotReorderedEventArgs : EventArgs
     public int ToIndex { get; }
 }
 
+public sealed class SlotMovedToSubmenuEventArgs : EventArgs
+{
+    public SlotMovedToSubmenuEventArgs(int fromIndex, int targetSubmenuIndex)
+    {
+        FromIndex = fromIndex;
+        TargetSubmenuIndex = targetSubmenuIndex;
+    }
+
+    public int FromIndex { get; }
+    public int TargetSubmenuIndex { get; }
+}
+
+public sealed class SlotDragWindowPositionEventArgs : EventArgs
+{
+    public SlotDragWindowPositionEventArgs(
+        int sourceSlotIndex,
+        bool isSourceEmpty,
+        Point windowPoint,
+        bool isInsideCanvasTarget)
+    {
+        SourceSlotIndex = sourceSlotIndex;
+        IsSourceEmpty = isSourceEmpty;
+        WindowPoint = windowPoint;
+        IsInsideCanvasTarget = isInsideCanvasTarget;
+    }
+
+    public int SourceSlotIndex { get; }
+    public bool IsSourceEmpty { get; }
+    public Point WindowPoint { get; }
+    public bool IsInsideCanvasTarget { get; }
+}
+
 public sealed class SlotFilesDroppedEventArgs : EventArgs
 {
     public SlotFilesDroppedEventArgs(int slotIndex, string[] filePaths)
@@ -60,14 +92,28 @@ public class CyberOverlayCanvas : FrameworkElement
     private ThemePalette _cachedThemePalette;
     private bool _hasCachedThemePalette;
 
-    // Studio drag-to-reorder state (design mode only)
+    private enum SliceDragDropKind
+    {
+        None,
+        Reorder,
+        MoveIntoSubmenu,
+        MoveToParent
+    }
+
+    public const string InternalSlotDragFormat = "CyberLaunch.WheelSlotIndex";
+
+    // Studio drag-to-reorder / move-into-submenu state (Wheel Settings only)
     private const double DragStartThresholdDip = 6.0;
     private int _dragCandidateSlotIndex = -1;
     private int _dragSourceSlotIndex = -1;
     private int _dragTargetSlotIndex = -1;
+    private SliceDragDropKind _dragDropKind = SliceDragDropKind.None;
     private bool _isSliceDragging;
     private Point _dragStartPoint;
+    private Point _dragCurrentPoint;
     private Window? _dragKeyWindow;
+    private bool _isExternalSlotDragOver;
+    private int _externalDragSourceIndex = -1;
 
     public CyberOverlayCanvas()
     {
@@ -126,6 +172,13 @@ public class CyberOverlayCanvas : FrameworkElement
             typeof(bool),
             typeof(CyberOverlayCanvas),
             new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender, OnIsDesignModeChanged));
+
+    public static readonly DependencyProperty AllowSlotDragProperty =
+        DependencyProperty.Register(
+            nameof(AllowSlotDrag),
+            typeof(bool),
+            typeof(CyberOverlayCanvas),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender, OnAllowSlotDragChanged));
 
     public static readonly DependencyProperty SelectedSlotIndexProperty =
         DependencyProperty.Register(
@@ -204,6 +257,12 @@ public class CyberOverlayCanvas : FrameworkElement
         set => SetValue(IsDesignModeProperty, value);
     }
 
+    public bool AllowSlotDrag
+    {
+        get => (bool)GetValue(AllowSlotDragProperty);
+        set => SetValue(AllowSlotDragProperty, value);
+    }
+
     public int SelectedSlotIndex
     {
         get => (int)GetValue(SelectedSlotIndexProperty);
@@ -241,6 +300,11 @@ public class CyberOverlayCanvas : FrameworkElement
     public event EventHandler<SlotIndexEventArgs>? EmptySlotInvoked;
     public event EventHandler<SlotIndexEventArgs>? EditSlotRequested;
     public event EventHandler<SlotReorderedEventArgs>? SlotReordered;
+    public event EventHandler<SlotMovedToSubmenuEventArgs>? SlotMovedToSubmenu;
+    public event EventHandler<SlotIndexEventArgs>? SlotMovedToParent;
+    public event EventHandler<SlotDragWindowPositionEventArgs>? SlotDragWindowMoved;
+    public event EventHandler<SlotDragWindowPositionEventArgs>? SlotDroppedOutsideCanvas;
+    public event EventHandler? SlotDragEnded;
     public event EventHandler? CenterHubClicked;
     public event EventHandler? BackRequested;
     public event EventHandler? SettingsRequested;
@@ -308,6 +372,10 @@ public class CyberOverlayCanvas : FrameworkElement
     protected void RaiseEmptySlotInvoked(int index) => EmptySlotInvoked?.Invoke(this, new SlotIndexEventArgs(index));
     protected void RaiseEditSlotRequested(int index) => EditSlotRequested?.Invoke(this, new SlotIndexEventArgs(index));
     protected void RaiseSlotReordered(int fromIndex, int toIndex) => SlotReordered?.Invoke(this, new SlotReorderedEventArgs(fromIndex, toIndex));
+    protected void RaiseSlotMovedToSubmenu(int fromIndex, int targetSubmenuIndex) =>
+        SlotMovedToSubmenu?.Invoke(this, new SlotMovedToSubmenuEventArgs(fromIndex, targetSubmenuIndex));
+    protected void RaiseSlotMovedToParent(int fromIndex) =>
+        SlotMovedToParent?.Invoke(this, new SlotIndexEventArgs(fromIndex));
     protected void RaiseCenterHubClicked() => CenterHubClicked?.Invoke(this, EventArgs.Empty);
     protected void RaiseBackRequested() => BackRequested?.Invoke(this, EventArgs.Empty);
     protected void RaiseSettingsRequested() => SettingsRequested?.Invoke(this, EventArgs.Empty);
@@ -329,6 +397,23 @@ public class CyberOverlayCanvas : FrameworkElement
         if (d is CyberOverlayCanvas canvas)
         {
             canvas.AllowDrop = (bool)e.NewValue;
+            if (!(bool)e.NewValue)
+            {
+                canvas.CancelSliceDrag();
+                canvas._isExternalSlotDragOver = false;
+                canvas._externalDragSourceIndex = -1;
+            }
+            canvas.InvalidateVisual();
+        }
+    }
+
+    private static void OnAllowSlotDragChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is CyberOverlayCanvas canvas && !(bool)e.NewValue)
+        {
+            canvas.CancelSliceDrag();
+            canvas._isExternalSlotDragOver = false;
+            canvas._externalDragSourceIndex = -1;
             canvas.InvalidateVisual();
         }
     }
@@ -360,6 +445,11 @@ public class CyberOverlayCanvas : FrameworkElement
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
+        if (IsDesignMode && AllowSlotDrag && _isSliceDragging && IsMouseCaptured)
+        {
+            return;
+        }
+
         CancelSliceDrag();
         ClearHoverState();
     }
@@ -397,8 +487,11 @@ public class CyberOverlayCanvas : FrameworkElement
             var item = GetSliceItem(hit.SlotIndex);
             if (item is null || item.ActionType == ActionType.Empty)
             {
-                _dragCandidateSlotIndex = hit.SlotIndex;
-                _dragStartPoint = e.GetPosition(this);
+                if (AllowSlotDrag)
+                {
+                    _dragCandidateSlotIndex = hit.SlotIndex;
+                    _dragStartPoint = e.GetPosition(this);
+                }
                 RaiseEmptySlotInvoked(hit.SlotIndex);
             }
             else if (e.ClickCount >= 2 && item.ActionType == ActionType.Submenu)
@@ -406,7 +499,7 @@ public class CyberOverlayCanvas : FrameworkElement
                 CancelSliceDrag();
                 RaiseSlotInvoked(hit.SlotIndex);
             }
-            else
+            else if (AllowSlotDrag)
             {
                 _dragCandidateSlotIndex = hit.SlotIndex;
                 _dragStartPoint = e.GetPosition(this);
@@ -431,14 +524,37 @@ public class CyberOverlayCanvas : FrameworkElement
 
         if (IsDesignMode)
         {
-            if (_isSliceDragging)
+            if (AllowSlotDrag && _isSliceDragging)
             {
+                var releasePoint = e.GetPosition(this);
                 var source = _dragSourceSlotIndex;
-                var target = hit.Region == HitRegionKind.Slice ? hit.SlotIndex : -1;
+                var sourceIsEmpty = IsSlotEmpty(source);
+                var shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                var (dropKind, target) = ResolveDragTarget(source, releasePoint, shiftHeld);
+                var windowPoint = _dragKeyWindow is not null ? e.GetPosition(_dragKeyWindow) : default;
+                var hasWindow = _dragKeyWindow is not null;
+
                 CancelSliceDrag();
-                if (source >= 0 && target >= 0 && target != source)
+
+                switch (dropKind)
                 {
-                    RaiseSlotReordered(source, target);
+                    case SliceDragDropKind.MoveIntoSubmenu when source >= 0 && target >= 0:
+                        RaiseSlotMovedToSubmenu(source, target);
+                        break;
+
+                    case SliceDragDropKind.MoveToParent when source >= 0:
+                        RaiseSlotMovedToParent(source);
+                        break;
+
+                    case SliceDragDropKind.Reorder when source >= 0 && target >= 0 && target != source:
+                        RaiseSlotReordered(source, target);
+                        break;
+
+                    case SliceDragDropKind.None when hasWindow && source >= 0:
+                        SlotDroppedOutsideCanvas?.Invoke(
+                            this,
+                            new SlotDragWindowPositionEventArgs(source, sourceIsEmpty, windowPoint, isInsideCanvasTarget: false));
+                        break;
                 }
 
                 e.Handled = true;
@@ -544,7 +660,36 @@ public class CyberOverlayCanvas : FrameworkElement
     protected override void OnDragOver(DragEventArgs e)
     {
         base.OnDragOver(e);
-        if (!IsDesignMode || !e.Data.GetDataPresent(DataFormats.FileDrop))
+        if (!IsDesignMode)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+
+        if (AllowSlotDrag &&
+            e.Data.GetDataPresent(InternalSlotDragFormat) &&
+            e.Data.GetData(InternalSlotDragFormat) is int sourceIndex)
+        {
+            var point = e.GetPosition(this);
+            var shiftHeld = (e.KeyStates & DragDropKeyStates.ShiftKey) != 0;
+            var (dropKind, target) = ResolveDragTarget(sourceIndex, point, shiftHeld);
+
+            _isExternalSlotDragOver = true;
+            _externalDragSourceIndex = sourceIndex;
+            _dragDropKind = dropKind;
+            _dragTargetSlotIndex = target;
+            _dragCurrentPoint = point;
+
+            UpdateHoverFromPoint(point);
+            InvalidateVisual();
+
+            e.Effects = dropKind != SliceDragDropKind.None ? DragDropEffects.Move : DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
         {
             e.Effects = DragDropEffects.None;
             e.Handled = true;
@@ -562,14 +707,64 @@ public class CyberOverlayCanvas : FrameworkElement
         base.OnDragLeave(e);
         if (IsDesignMode)
         {
+            var wasExternal = _isExternalSlotDragOver;
+            _isExternalSlotDragOver = false;
+            _externalDragSourceIndex = -1;
+            if (!_isSliceDragging)
+            {
+                _dragDropKind = SliceDragDropKind.None;
+                _dragTargetSlotIndex = -1;
+            }
+
             ClearHoverState();
+            if (wasExternal)
+            {
+                InvalidateVisual();
+            }
         }
     }
 
     protected override void OnDrop(DragEventArgs e)
     {
         base.OnDrop(e);
-        if (!IsDesignMode || !e.Data.GetDataPresent(DataFormats.FileDrop))
+        if (!IsDesignMode)
+        {
+            return;
+        }
+
+        if (AllowSlotDrag &&
+            e.Data.GetDataPresent(InternalSlotDragFormat) &&
+            e.Data.GetData(InternalSlotDragFormat) is int sourceIndex)
+        {
+            var point = e.GetPosition(this);
+            var shiftHeld = (e.KeyStates & DragDropKeyStates.ShiftKey) != 0;
+            var (dropKind, target) = ResolveDragTarget(sourceIndex, point, shiftHeld);
+
+            _isExternalSlotDragOver = false;
+            _externalDragSourceIndex = -1;
+            _dragDropKind = SliceDragDropKind.None;
+            _dragTargetSlotIndex = -1;
+            ClearHoverState();
+            InvalidateVisual();
+
+            switch (dropKind)
+            {
+                case SliceDragDropKind.MoveIntoSubmenu when target >= 0:
+                    RaiseSlotMovedToSubmenu(sourceIndex, target);
+                    break;
+                case SliceDragDropKind.MoveToParent:
+                    RaiseSlotMovedToParent(sourceIndex);
+                    break;
+                case SliceDragDropKind.Reorder when target >= 0 && target != sourceIndex:
+                    RaiseSlotReordered(sourceIndex, target);
+                    break;
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
         {
             return;
         }
@@ -615,9 +810,44 @@ public class CyberOverlayCanvas : FrameworkElement
         }
     }
 
+    private bool IsSlotEmpty(int index)
+    {
+        var item = GetSliceItem(index);
+        return item is null || item.ActionType == ActionType.Empty;
+    }
+
+    private (SliceDragDropKind Kind, int TargetSlotIndex) ResolveDragTarget(int sourceIndex, Point point, bool shiftHeld)
+    {
+        if (sourceIndex < 0)
+        {
+            return (SliceDragDropKind.None, -1);
+        }
+
+        var sourceIsEmpty = IsSlotEmpty(sourceIndex);
+        var hit = HitTestAt(point);
+
+        if (hit.Region == HitRegionKind.Slice && hit.SlotIndex >= 0 && hit.SlotIndex != sourceIndex)
+        {
+            var targetItem = GetSliceItem(hit.SlotIndex);
+            if (!sourceIsEmpty && !shiftHeld && targetItem?.ActionType == ActionType.Submenu)
+            {
+                return (SliceDragDropKind.MoveIntoSubmenu, hit.SlotIndex);
+            }
+
+            return (SliceDragDropKind.Reorder, hit.SlotIndex);
+        }
+
+        if (!sourceIsEmpty && CanGoBack && hit.Region is HitRegionKind.CenterHub or HitRegionKind.BackButton)
+        {
+            return (SliceDragDropKind.MoveToParent, -1);
+        }
+
+        return (SliceDragDropKind.None, -1);
+    }
+
     private void UpdateSliceDrag(MouseEventArgs e, Point point)
     {
-        if (!IsDesignMode || _dragCandidateSlotIndex < 0)
+        if (!IsDesignMode || !AllowSlotDrag || _dragCandidateSlotIndex < 0)
         {
             return;
         }
@@ -644,13 +874,21 @@ public class CyberOverlayCanvas : FrameworkElement
             AttachDragKeyHandler();
         }
 
-        var hit = HitTestAt(point);
-        var target = hit.Region == HitRegionKind.Slice && hit.SlotIndex != _dragSourceSlotIndex
-            ? hit.SlotIndex
-            : -1;
-        if (target != _dragTargetSlotIndex)
+        _dragCurrentPoint = point;
+        var shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var (dropKind, target) = ResolveDragTarget(_dragSourceSlotIndex, point, shiftHeld);
+        _dragDropKind = dropKind;
+        _dragTargetSlotIndex = target;
+
+        if (_dragKeyWindow is not null)
         {
-            _dragTargetSlotIndex = target;
+            SlotDragWindowMoved?.Invoke(
+                this,
+                new SlotDragWindowPositionEventArgs(
+                    _dragSourceSlotIndex,
+                    IsSlotEmpty(_dragSourceSlotIndex),
+                    e.GetPosition(_dragKeyWindow),
+                    isInsideCanvasTarget: dropKind != SliceDragDropKind.None));
         }
 
         InvalidateVisual();
@@ -663,6 +901,7 @@ public class CyberOverlayCanvas : FrameworkElement
         if (_dragKeyWindow is not null)
         {
             _dragKeyWindow.PreviewKeyDown += OnDragWindowPreviewKeyDown;
+            _dragKeyWindow.PreviewKeyUp += OnDragWindowPreviewKeyUp;
         }
     }
 
@@ -671,6 +910,7 @@ public class CyberOverlayCanvas : FrameworkElement
         if (_dragKeyWindow is not null)
         {
             _dragKeyWindow.PreviewKeyDown -= OnDragWindowPreviewKeyDown;
+            _dragKeyWindow.PreviewKeyUp -= OnDragWindowPreviewKeyUp;
             _dragKeyWindow = null;
         }
     }
@@ -681,7 +921,37 @@ public class CyberOverlayCanvas : FrameworkElement
         {
             CancelSliceDrag();
             e.Handled = true;
+            return;
         }
+
+        if (_isSliceDragging && e.Key is Key.LeftShift or Key.RightShift)
+        {
+            RefreshDragTargetFromCurrentMouse();
+        }
+    }
+
+    private void OnDragWindowPreviewKeyUp(object sender, KeyEventArgs e)
+    {
+        if (_isSliceDragging && e.Key is Key.LeftShift or Key.RightShift)
+        {
+            RefreshDragTargetFromCurrentMouse();
+        }
+    }
+
+    private void RefreshDragTargetFromCurrentMouse()
+    {
+        if (!_isSliceDragging || _dragSourceSlotIndex < 0)
+        {
+            return;
+        }
+
+        var point = Mouse.GetPosition(this);
+        _dragCurrentPoint = point;
+        var shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var (dropKind, target) = ResolveDragTarget(_dragSourceSlotIndex, point, shiftHeld);
+        _dragDropKind = dropKind;
+        _dragTargetSlotIndex = target;
+        InvalidateVisual();
     }
 
     protected override void OnLostMouseCapture(MouseEventArgs e)
@@ -695,15 +965,22 @@ public class CyberOverlayCanvas : FrameworkElement
 
     private void CancelSliceDrag()
     {
-        var wasActive = _isSliceDragging || _dragTargetSlotIndex >= 0;
+        var wasDragging = _isSliceDragging;
+        var wasActive = _isSliceDragging || _dragTargetSlotIndex >= 0 || _dragDropKind != SliceDragDropKind.None;
         _dragCandidateSlotIndex = -1;
         _dragSourceSlotIndex = -1;
         _dragTargetSlotIndex = -1;
+        _dragDropKind = SliceDragDropKind.None;
         _isSliceDragging = false;
         DetachDragKeyHandler();
         if (IsMouseCaptured)
         {
             ReleaseMouseCapture();
+        }
+
+        if (wasDragging)
+        {
+            SlotDragEnded?.Invoke(this, EventArgs.Empty);
         }
 
         if (wasActive)
@@ -828,11 +1105,14 @@ public class CyberOverlayCanvas : FrameworkElement
 
         _hoveredHubRegion = HitRegionKind.None;
         _pressedHit = HitTestResult.None;
-        if (!(IsDesignMode && _isSliceDragging))
+        if (!(IsDesignMode && AllowSlotDrag && _isSliceDragging))
         {
             ClearValue(CursorProperty);
         }
-        CancelSliceDrag();
+        if (!(IsDesignMode && AllowSlotDrag && _isSliceDragging && IsMouseCaptured))
+        {
+            CancelSliceDrag();
+        }
         if (changed)
         {
             InvalidateVisual();
@@ -881,9 +1161,29 @@ public class CyberOverlayCanvas : FrameworkElement
 
         DrawHub(dc, geom, hubGeometry, palette, pixelsPerDip);
 
-        if (IsDesignMode && _isSliceDragging && _dragTargetSlotIndex >= 0)
+        if (IsDesignMode && AllowSlotDrag && (_isSliceDragging || _isExternalSlotDragOver))
         {
-            DrawReorderRing(dc, geom, sliceGeometries, _dragTargetSlotIndex);
+            if (_dragDropKind == SliceDragDropKind.MoveIntoSubmenu && _dragTargetSlotIndex >= 0)
+            {
+                var targetShape = FindSliceShape(geom, sliceGeometries, _dragTargetSlotIndex);
+                if (targetShape is not null)
+                {
+                    DrawDropTargetHighlight(dc, targetShape, Color.FromRgb(0x34, 0xD3, 0x99));
+                }
+            }
+            else if (_dragDropKind == SliceDragDropKind.MoveToParent && CanGoBack)
+            {
+                DrawDropTargetHighlight(dc, hubGeometry, Color.FromRgb(0x34, 0xD3, 0x99));
+            }
+            else if (_dragDropKind == SliceDragDropKind.Reorder && _dragTargetSlotIndex >= 0)
+            {
+                DrawReorderRing(dc, geom, sliceGeometries, _dragTargetSlotIndex);
+            }
+
+            if (_isSliceDragging && _dragSourceSlotIndex >= 0)
+            {
+                DrawDragGhostPill(dc, geom, palette, pixelsPerDip);
+            }
         }
     }
 
@@ -926,22 +1226,29 @@ public class CyberOverlayCanvas : FrameworkElement
         return _cachedThemePalette;
     }
 
+    private static Geometry? FindSliceShape(
+        LayoutGeometryResult layout,
+        Geometry[] sliceGeometries,
+        int targetIndex)
+    {
+        for (var i = 0; i < layout.Slices.Count; i++)
+        {
+            if (layout.Slices[i].Index == targetIndex)
+            {
+                return sliceGeometries[i];
+            }
+        }
+
+        return null;
+    }
+
     private void DrawReorderRing(
         DrawingContext dc,
         LayoutGeometryResult layout,
         Geometry[] sliceGeometries,
         int targetIndex)
     {
-        Geometry? shape = null;
-        for (var i = 0; i < layout.Slices.Count; i++)
-        {
-            if (layout.Slices[i].Index == targetIndex)
-            {
-                shape = sliceGeometries[i];
-                break;
-            }
-        }
-
+        var shape = FindSliceShape(layout, sliceGeometries, targetIndex);
         if (shape is null)
         {
             return;
@@ -961,6 +1268,122 @@ public class CyberOverlayCanvas : FrameworkElement
         dc.DrawGeometry(null, ringPen, shape);
     }
 
+    private static void DrawDropTargetHighlight(DrawingContext dc, Geometry shape, Color highlightColor)
+    {
+        var washBrush = CreateBrush(ApplyOpacity(highlightColor, 0.20));
+        var haloPen = CreatePen(ApplyOpacity(highlightColor, 0.34), 8.0);
+        var borderPen = CreatePen(highlightColor, 2.6);
+
+        dc.DrawGeometry(washBrush, haloPen, shape);
+        dc.DrawGeometry(null, borderPen, shape);
+    }
+
+    private void DrawDragGhostPill(
+        DrawingContext dc,
+        LayoutGeometryResult layout,
+        ThemePalette palette,
+        double pixelsPerDip)
+    {
+        var sourceItem = GetSliceItem(_dragSourceSlotIndex);
+        if (sourceItem is null)
+        {
+            return;
+        }
+
+        var isEmpty = sourceItem.ActionType == ActionType.Empty;
+        var label = ResolveSliceLabel(sourceItem, isEmpty);
+
+        string? cueText = null;
+        var cueColor = Color.FromRgb(0x34, 0xD3, 0x99);
+        if (_dragDropKind == SliceDragDropKind.MoveIntoSubmenu && _dragTargetSlotIndex >= 0)
+        {
+            var targetLabel = ResolveSliceLabel(GetSliceItem(_dragTargetSlotIndex), isEmpty: false);
+            cueText = LocalizationManager.Instance.Format("studio.wheel.dropIntoSubmenuCue", targetLabel);
+        }
+        else if (_dragDropKind == SliceDragDropKind.MoveToParent && CanGoBack)
+        {
+            var parentLabel = Breadcrumbs is { Count: > 1 }
+                ? Breadcrumbs[Breadcrumbs.Count - 2]
+                : LocalizationManager.Instance.Get("overlay.rootTitleFallback");
+            cueText = LocalizationManager.Instance.Format("studio.wheel.dropToParentCue", parentLabel);
+        }
+        else if (_dragDropKind == SliceDragDropKind.Reorder && _dragTargetSlotIndex >= 0)
+        {
+            cueColor = Color.FromRgb(0x2A, 0xF0, 0xFF);
+            cueText = $"⇄ #{_dragTargetSlotIndex + 1}";
+        }
+
+        var accent = _dragDropKind != SliceDragDropKind.None
+            ? cueColor
+            : ParseColor(sourceItem.AccentOverride, palette.Accent);
+
+        var titleFt = CreateFormattedText(
+            label,
+            palette.Typeface,
+            11.5,
+            CreateBrush(Colors.White),
+            pixelsPerDip,
+            150);
+
+        FormattedText? cueFt = null;
+        if (!string.IsNullOrEmpty(cueText))
+        {
+            cueFt = CreateFormattedText(
+                cueText,
+                palette.Typeface,
+                10.0,
+                CreateBrush(cueColor),
+                pixelsPerDip,
+                160);
+        }
+
+        var iconSize = 18.0;
+        var padX = 10.0;
+        var padY = 7.0;
+        var gap = 7.0;
+        var textWidth = Math.Max(titleFt.Width, cueFt?.Width ?? 0.0);
+        var pillW = padX + iconSize + gap + textWidth + padX;
+        var textHeight = titleFt.Height + (cueFt is not null ? cueFt.Height + 1.0 : 0.0);
+        var pillH = Math.Max(iconSize, textHeight) + (padY * 2.0);
+
+        var maxX = Math.Max(4.0, layout.CanvasSize.Width - pillW - 4.0);
+        var maxY = Math.Max(4.0, layout.CanvasSize.Height - pillH - 4.0);
+        var pillX = Math.Clamp(_dragCurrentPoint.X + 14.0, 4.0, maxX);
+        var pillY = Math.Clamp(_dragCurrentPoint.Y + 14.0, 4.0, maxY);
+        var pillRect = new Rect(pillX, pillY, pillW, pillH);
+
+        var pillFill = CreateBrush(Color.FromArgb(0xE8, 0x0B, 0x12, 0x20));
+        var pillHalo = CreatePen(ApplyOpacity(accent, 0.30), 4.5);
+        var pillBorder = CreatePen(ApplyOpacity(accent, 0.92), 1.4);
+
+        dc.DrawRoundedRectangle(pillFill, pillHalo, pillRect, 9, 9);
+        dc.DrawRoundedRectangle(null, pillBorder, pillRect, 9, 9);
+
+        var iconCenter = new Point(pillX + padX + (iconSize * 0.5), pillY + (pillH * 0.5));
+        var preferVector = !isEmpty &&
+                           !string.IsNullOrWhiteSpace(sourceItem.VectorIconKey) &&
+                           string.IsNullOrWhiteSpace(sourceItem.IconPath) &&
+                           BuiltInVectorIcons.TryGetByKey(sourceItem.VectorIconKey, out _);
+        var bitmap = !isEmpty && !preferVector ? IconResolver?.Invoke(sourceItem) : null;
+        if (bitmap is not null)
+        {
+            dc.DrawImage(bitmap, new Rect(iconCenter.X - (iconSize * 0.5), iconCenter.Y - (iconSize * 0.5), iconSize, iconSize));
+        }
+        else
+        {
+            var glyph = BuiltInVectorIcons.GetIconForSlice(sourceItem);
+            DrawVectorIcon24(dc, glyph, iconCenter, iconSize, accent, strokeWidthIn24: 1.9);
+        }
+
+        var textX = pillX + padX + iconSize + gap;
+        var textY = pillY + ((pillH - textHeight) * 0.5);
+        dc.DrawText(titleFt, new Point(textX, textY));
+        if (cueFt is not null)
+        {
+            dc.DrawText(cueFt, new Point(textX, textY + titleFt.Height + 1.0));
+        }
+    }
+
     private void DrawSlice(
         DrawingContext dc,
         SliceGeometry slice,
@@ -973,6 +1396,25 @@ public class CyberOverlayCanvas : FrameworkElement
         var item = GetSliceItem(slice.Index);
         var isEmpty = item is null || item.ActionType == ActionType.Empty;
         var accent = ParseColor(item?.AccentOverride, palette.Accent);
+
+        var activeDragSource = -1;
+        if (IsDesignMode && AllowSlotDrag)
+        {
+            if (_isSliceDragging)
+            {
+                activeDragSource = _dragSourceSlotIndex;
+            }
+            else if (_isExternalSlotDragOver)
+            {
+                activeDragSource = _externalDragSourceIndex;
+            }
+        }
+
+        var isDraggedSource = slice.Index == activeDragSource;
+        if (isDraggedSource)
+        {
+            dc.PushOpacity(0.42);
+        }
 
         var hasHoverOffset = isHovered && !DisableAllAnimations &&
                              (Math.Abs(slice.HoverOffsetVector.X) > 0.01 || Math.Abs(slice.HoverOffsetVector.Y) > 0.01);
@@ -1055,6 +1497,11 @@ public class CyberOverlayCanvas : FrameworkElement
         finally
         {
             if (hasHoverOffset)
+            {
+                dc.Pop();
+            }
+
+            if (isDraggedSource)
             {
                 dc.Pop();
             }

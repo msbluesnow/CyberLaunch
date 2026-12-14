@@ -144,14 +144,14 @@ Cyber Launch v1.2.0 upgrades the zero-idle-CPU command and file search palette c
 Both release packages are **self-contained for Windows 11 x64** — the `.NET 8 Windows Desktop` runtime is bundled inside, so no separate runtime download is required.
 
 ### Option 1: Native Windows Installer (`.msi`) — Recommended
-1. Download `CyberLaunch-1.2.1-win-x64.msi` from the **[Latest GitHub Release](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
+1. Download `CyberLaunch-1.2.2-win-x64.msi` from the **[Latest GitHub Release](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
 2. Double-click the `.msi` file and follow the wizard.
    - **Per-user installation**: installs to `%LOCALAPPDATA%\Programs\CyberLaunch` with **no UAC administrator prompt**.
    - Creates a **Start Menu** shortcut (`Cyber Launch`) and a standard entry in **Windows Settings → Apps → Installed apps**.
-   - **Seamless in-place upgrades**: installing `CyberLaunch-1.2.1-win-x64.msi` over an existing `v1.0.0`/`v1.1.0`/`v1.2.0` installation automatically closes the running instance, upgrades binaries in place, and **preserves all user settings** in `%LOCALAPPDATA%\CyberLaunch\` (and removes the `CyberLaunch` auto-start registry entry on full uninstall).
+   - **Seamless in-place upgrades**: installing `CyberLaunch-1.2.2-win-x64.msi` over an existing `v1.0.0`/`v1.1.0`/`v1.2.0`/`v1.2.1` installation automatically closes the running instance, upgrades binaries in place, and **preserves all user settings** in `%LOCALAPPDATA%\CyberLaunch\` (and removes the `CyberLaunch` auto-start registry entry on full uninstall).
 
 ### Option 2: Portable Archive (`.zip`)
-1. Download `CyberLaunch-1.2.1-win-x64-portable.zip` from **[Releases](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
+1. Download `CyberLaunch-1.2.2-win-x64-portable.zip` from **[Releases](https://github.com/msbluesnow/CyberLaunch/releases/latest)**.
 2. Extract it to any folder you prefer.
 3. Run `CyberLaunch.App.exe`.
 
@@ -197,7 +197,7 @@ Right-click the system tray icon and choose **Settings Studio** (or `Ctrl+Click`
 
 | Tab | What You Can Configure |
 | --- | --- |
-| **Wheel** | Add/remove/reorder **3–12 slices**, drag slices on the live preview to reorder, drop apps/folders onto slices, convert slices into nested submenus, pick open or pinned apps via **+ From Taskbar...**, set per-slice accent colors, choose from **12 built-in vector icons** or custom `.png`/`.ico` icons, and configure launch arguments / working directory. |
+| **Wheel** | Add/remove/reorder **3–12 slices**, drag slices to reorder or drop items directly into **Submenus** / back onto **Center** or **Breadcrumbs** (Wheel tab only), drop external apps/folders onto slices, pick open or pinned apps via **+ From Taskbar...**, set per-slice accent colors, choose from **12 built-in vector icons** or custom `.png`/`.ico` icons, and configure launch arguments / working directory. |
 | **Layout** | Switch between **Circular Wheel** and **Adaptive N-Gon** (with live active-pattern preview), adjust wheel radius, sector/tile gap, corner rounding (`0` sharp to soft), wheel rotation (`-180°..180°` + quick snap chips), center deadzone radius, and save custom layout presets. |
 | **Appearance** | Pick or save color themes, toggle **Disable all animations (instant 0 ms)**, toggle **1–9 shortcut numbers on slices**, choose label mode (`Icon + Text`, `Icons Only`, `On Hover`), tune neon glow, screen backdrop dimming, surface opacity, border thickness, and typography. |
 | **Triggers** | Configure `Win` key interception, multiple custom wheel hotkeys, **Quick Search** (dedicated Search hotkeys, `/` or space file prefix, Everything IPC status & toggle, Windows Search fallback, max results), mouse side button, selection mode, multi-monitor mode (`CursorMonitor`, `PinnedMonitor`, `AllMonitors`), placement (`At cursor` / `Center of monitor`), and cursor warping. |
@@ -233,7 +233,7 @@ Cyber Launch discovers languages dynamically from JSON files — no compilation 
        "code": "de",
        "nativeName": "Deutsch",
        "englishName": "German",
-       "version": "1.2.1"
+       "version": "1.2.2"
      },
      "strings": {
        "common.ok": "OK",
@@ -261,15 +261,15 @@ dotnet test CyberLaunch.sln -c Release --no-build
 
 ### Build Release Artifacts (`.msi` + Portable `.zip` + `SHA256SUMS.txt`)
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.2.1
+powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Version 1.2.2
 ```
 Produces:
-- `artifacts\release\CyberLaunch-1.2.1-win-x64.msi`
-- `artifacts\release\CyberLaunch-1.2.1-win-x64-portable.zip`
+- `artifacts\release\CyberLaunch-1.2.2-win-x64.msi`
+- `artifacts\release\CyberLaunch-1.2.2-win-x64-portable.zip`
 - `artifacts\release\SHA256SUMS.txt`
 
 Optional flags:
-- `-Version <semver>` — release version (default: `1.2.1`)
+- `-Version <semver>` — release version (default: `1.2.2`)
 - `-SkipTests` — skip running `dotnet test` during packaging
 - `-OutputDir <path>` — override the output folder (default: `artifacts\release`)
 

@@ -87,6 +87,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     private string _selectedSlotAccentText = string.Empty;
     private bool _isEverythingRunning;
     private bool _isRecordingHotkey;
+    private bool _isBackDropTargetHighlighted;
     private bool _disposed;
 
     public SettingsViewModel(
@@ -175,6 +176,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     public LayoutGeometryResult Geometry => _geometry;
 
     public ObservableCollection<SliceSlotItemViewModel> Slices { get; } = [];
+    public ObservableCollection<BreadcrumbSegmentViewModel> BreadcrumbSegments { get; } = [];
     public ObservableCollection<LayoutPreset> LayoutPresets { get; } = [];
     public ObservableCollection<ThemePreset> ThemePresets { get; } = [];
     public ObservableCollection<ThemePreset> BuiltInThemePresets { get; } = [];
@@ -241,6 +243,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         RebuildLanguageOptions();
         RefreshMonitors();
         RefreshHotkeyStatuses();
+        RebuildBreadcrumbSegments();
         HotkeyFeedbackText = string.Empty;
         SearchHotkeyFeedbackText = string.Empty;
         StatusMessage = T("studio.ready");
@@ -340,13 +343,28 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         get
         {
             var version = typeof(SettingsViewModel).Assembly.GetName().Version;
-            return version is null ? "1.2.1" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
+            return version is null ? "1.2.2" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
         }
     }
 
     public string AppVersionText => $"v{AppVersion}";
     public string VersionBadgeText => AppVersionText;
     public string AboutVersionText => $"Cyber Launch v{AppVersion}";
+
+    public bool IsWheelSettingsActive => _activeTabIndex == 0;
+
+    public bool IsBackDropTargetHighlighted
+    {
+        get => _isBackDropTargetHighlighted;
+        set
+        {
+            if (_isBackDropTargetHighlighted != value)
+            {
+                _isBackDropTargetHighlighted = value;
+                OnPropertyChanged();
+            }
+        }
+    }
 
     public int ActiveTabIndex
     {
@@ -357,7 +375,13 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
             if (_activeTabIndex != normalized)
             {
                 _activeTabIndex = normalized;
+                if (normalized != 0)
+                {
+                    ClearExternalDropHighlights();
+                }
+
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(IsWheelSettingsActive));
                 OnPropertyChanged(nameof(ActiveSectionTitle));
                 OnPropertyChanged(nameof(ActiveSectionSubtitle));
                 if (normalized == 3)
@@ -2092,8 +2116,47 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         return true;
     }
 
+    public bool NavigateToDepth(int depth)
+    {
+        if (!_menuSession.NavigateToDepth(depth))
+        {
+            return false;
+        }
+
+        RebuildSliceRows();
+        _selectedSlotIndex = Slices.Count > 0 ? 0 : -1;
+        NotifyMenuLevelChanged();
+        NotifySlotSelectionChanged();
+        RecomputeGeometry(notifyCanvas: true);
+        return true;
+    }
+
+    public void ClearExternalDropHighlights()
+    {
+        IsBackDropTargetHighlighted = false;
+        foreach (var segment in BreadcrumbSegments)
+        {
+            segment.IsDropTargetHighlighted = false;
+        }
+    }
+
+    private void RebuildBreadcrumbSegments()
+    {
+        BreadcrumbSegments.Clear();
+        var crumbs = _menuSession.Breadcrumbs;
+        for (var i = 0; i < crumbs.Count; i++)
+        {
+            BreadcrumbSegments.Add(new BreadcrumbSegmentViewModel(
+                depth: i,
+                title: crumbs[i],
+                isCurrent: i == crumbs.Count - 1,
+                showSeparator: i > 0));
+        }
+    }
+
     private void NotifyMenuLevelChanged()
     {
+        RebuildBreadcrumbSegments();
         OnPropertyChanged(nameof(CurrentMenuNode));
         OnPropertyChanged(nameof(Breadcrumbs));
         OnPropertyChanged(nameof(BreadcrumbText));
@@ -2159,19 +2222,21 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>
-    /// Moves a slice from one position to another on the current menu level (live drag-reorder on the preview canvas).
+    /// Moves a slice from one position to another on the current menu level (Wheel Settings only).
     /// </summary>
     public bool ReorderSlot(int fromIndex, int toIndex)
     {
-        var slices = _menuSession.CurrentNode.Slices;
-        if (fromIndex < 0 || fromIndex >= slices.Count || toIndex < 0 || toIndex >= slices.Count || fromIndex == toIndex)
+        if (!IsWheelSettingsActive)
         {
             return false;
         }
 
-        var moved = slices[fromIndex];
-        slices.RemoveAt(fromIndex);
-        slices.Insert(toIndex, moved);
+        var slices = _menuSession.CurrentNode.Slices;
+        if (!MenuTreeOperations.ReorderSlice(slices, fromIndex, toIndex))
+        {
+            return false;
+        }
+
         RebuildSliceRows();
         _selectedSlotIndex = toIndex;
         NotifySlotSelectionChanged();
@@ -2179,6 +2244,110 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
         StatusMessage = F("studio.wheel.statusReordered", fromIndex + 1, toIndex + 1);
         return true;
     }
+
+    /// <summary>
+    /// Moves a non-empty slice into a submenu on the current menu level (Wheel Settings only).
+    /// </summary>
+    public bool MoveSlotIntoSubmenu(int fromIndex, int targetSubmenuIndex)
+    {
+        if (!IsWheelSettingsActive)
+        {
+            return false;
+        }
+
+        var slices = _menuSession.CurrentNode.Slices;
+        if (fromIndex < 0 || fromIndex >= slices.Count ||
+            targetSubmenuIndex < 0 || targetSubmenuIndex >= slices.Count)
+        {
+            return false;
+        }
+
+        var movedLabel = ResolveDisplayLabel(slices[fromIndex]);
+        var targetLabel = ResolveDisplayLabel(slices[targetSubmenuIndex]);
+        var result = MenuTreeOperations.MoveSliceIntoSubmenu(
+            slices,
+            fromIndex,
+            targetSubmenuIndex,
+            CreateLocalizedEmptySlot,
+            MinSlicesPerMenu,
+            MaxSlicesPerMenu);
+
+        if (result.Outcome == MenuMoveOutcome.TargetFull)
+        {
+            StatusMessage = F("studio.wheel.statusSubmenuFull", targetLabel, MaxSlicesPerMenu);
+            return false;
+        }
+
+        if (result.Outcome != MenuMoveOutcome.Moved)
+        {
+            return false;
+        }
+
+        RebuildSliceRows();
+        _selectedSlotIndex = result.RemainingSelectedIndex;
+        NotifySlotSelectionChanged();
+        CommitConfigEdit(recomputeLayout: true);
+        StatusMessage = F("studio.wheel.statusMovedToSubmenu", movedLabel, targetLabel);
+        return true;
+    }
+
+    /// <summary>
+    /// Moves a non-empty slice from the current submenu up to an ancestor level (Wheel Settings only).
+    /// </summary>
+    public bool MoveSlotToDepth(int fromIndex, int targetDepth)
+    {
+        if (!IsWheelSettingsActive)
+        {
+            return false;
+        }
+
+        var slices = _menuSession.CurrentNode.Slices;
+        if (fromIndex < 0 || fromIndex >= slices.Count)
+        {
+            return false;
+        }
+
+        var movedLabel = ResolveDisplayLabel(slices[fromIndex]);
+        var targetTitle = _menuSession.GetNodeAtDepth(targetDepth)?.Title;
+        if (string.IsNullOrWhiteSpace(targetTitle))
+        {
+            targetTitle = T("defaults.rootTitle");
+        }
+
+        var result = MenuTreeOperations.MoveSliceToAncestor(
+            _menuSession,
+            fromIndex,
+            targetDepth,
+            CreateLocalizedEmptySlot,
+            MinSlicesPerMenu,
+            MaxSlicesPerMenu);
+
+        if (result.Outcome == MenuMoveOutcome.TargetFull)
+        {
+            StatusMessage = F("studio.wheel.statusTargetLevelFull", targetTitle, MaxSlicesPerMenu);
+            return false;
+        }
+
+        if (result.Outcome != MenuMoveOutcome.Moved)
+        {
+            return false;
+        }
+
+        RebuildSliceRows();
+        _selectedSlotIndex = result.RemainingSelectedIndex;
+        NotifySlotSelectionChanged();
+        CommitConfigEdit(recomputeLayout: true);
+        StatusMessage = F("studio.wheel.statusMovedToParent", movedLabel, targetTitle);
+        return true;
+    }
+
+    /// <summary>
+    /// Moves a non-empty slice from the current submenu up to its immediate parent menu (Wheel Settings only).
+    /// </summary>
+    public bool MoveSlotToParent(int fromIndex) => MoveSlotToDepth(fromIndex, _menuSession.Depth - 1);
+
+    private string ResolveDisplayLabel(SliceItem item) =>
+        string.IsNullOrWhiteSpace(item.Label) ? T("defaults.untitled") : item.Label;
 
     public void ConvertSelectedToSubmenu()
     {
@@ -2959,6 +3128,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged, IDisposable
     private void RefreshAllCollections()
     {
         RebuildSliceRows();
+        RebuildBreadcrumbSegments();
         _selectedSlotIndex = Slices.Count > 0 ? Math.Clamp(_selectedSlotIndex, 0, Slices.Count - 1) : -1;
         RefreshPresetCollections();
         RefreshMonitors();

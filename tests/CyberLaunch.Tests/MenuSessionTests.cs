@@ -113,4 +113,40 @@ public sealed class MenuSessionTests
         Assert.Equal(0, session.Depth);
         Assert.Equal("Main", session.CurrentNode.Title);
     }
+
+    [Fact]
+    public void ParentNode_GetNodeAtDepth_AndNavigateToDepth_WorkAcrossNestedMenus()
+    {
+        var session = new MenuSession();
+        var root = CreateSampleMenu();
+        session.ResetToRoot(root);
+
+        Assert.Same(root, session.RootNode);
+        Assert.Null(session.ParentNode);
+        Assert.Same(root, session.GetNodeAtDepth(0));
+        Assert.Null(session.GetNodeAtDepth(-1));
+        Assert.Null(session.GetNodeAtDepth(1));
+        Assert.False(session.NavigateToDepth(0));
+        Assert.False(session.NavigateToDepth(1));
+
+        session.SelectIndex(1); // Система
+        Assert.Equal(1, session.Depth);
+        Assert.Same(root, session.ParentNode);
+        Assert.Equal("Система", session.GetNodeAtDepth(1)?.Title);
+
+        session.SelectIndex(1); // Power
+        Assert.Equal(2, session.Depth);
+        Assert.Equal("Система", session.ParentNode?.Title);
+        Assert.Same(root, session.GetNodeAtDepth(0));
+        Assert.Equal("Система", session.GetNodeAtDepth(1)?.Title);
+        Assert.Equal("Power", session.GetNodeAtDepth(2)?.Title);
+
+        Assert.False(session.NavigateToDepth(2));
+        Assert.False(session.NavigateToDepth(-1));
+
+        Assert.True(session.NavigateToDepth(0));
+        Assert.Equal(0, session.Depth);
+        Assert.Same(root, session.CurrentNode);
+        Assert.Null(session.ParentNode);
+    }
 }
